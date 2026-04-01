@@ -1,0 +1,271 @@
+{
+  "name": "API_run_detail_W3D5_2",
+  "nodes": [
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"myField\": \"value\"\n}\n",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        448,
+        192
+      ],
+      "id": "ee3d7942-e9f8-4add-b3ea-c9a3a59fcd84",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const run_id = $json.params?.run_id;\nif (!run_id) return [{ statusCode: 400, body: { error: \"MISSING_RUN_ID\" } }];\nreturn [{ run_id }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -896,
+        96
+      ],
+      "id": "8ea7b6d3-57fb-4dbb-a507-47da76236503",
+      "name": "Extract run_id"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select *\nfrom w3_router_runs\nwhere run_id = '{{$json.run_id}}'\nlimit 1;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -672,
+        96
+      ],
+      "id": "eb0da10a-4cd1-4d67-b885-10beb3df905b",
+      "name": "Get run_id SQL query",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "29557038-c5cb-4964-afaf-3cd12a528ac2",
+              "leftValue": "={{$json.length}}",
+              "rightValue": "0",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -224,
+        96
+      ],
+      "id": "5278063d-b4df-47fe-bbdd-02e6f35c7313",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nif (!rows.length) return [{ notFound: true }];\nreturn [{ run: rows[0] }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        96
+      ],
+      "id": "a15878e0-1bba-4e9b-8831-015b3185adfa",
+      "name": "Normalizer Code"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  run_id,\n  created_at,\n  message_text,\n  decision_trace\nfrom w3_router_runs\nwhere run_id = '{{$json.run.run_id}}'\nlimit 1;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        192
+      ],
+      "id": "9c369534-b545-4324-98e9-7bbc1264ae8d",
+      "name": "Events SQL Query"
+    },
+    {
+      "parameters": {
+        "path": "api/runs/:run_id",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1120,
+        96
+      ],
+      "id": "446249e3-22c2-41d8-bb54-0d1821f13ca6",
+      "name": "Get run_id",
+      "webhookId": "525f798a-4dc7-4498-bda3-98ad82b68bfb"
+    },
+    {
+      "parameters": {
+        "jsCode": "const run = $json;\n\nif (!run?.run_id) {\n  return [{ error: \"RUN_NOT_FOUND\" }];\n}\n\nreturn [{ run }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        192
+      ],
+      "id": "0f2eb9ec-9853-471f-9ba7-b8e48917acd6",
+      "name": "Parse Events Query"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "5ba8b4bd-9148-4f29-8daf-59deae1c33d9",
+              "name": "Error",
+              "value": "\"RUN_NOT_FOUND\"",
+              "type": "string"
+            },
+            {
+              "id": "a02c96a8-179b-4bfc-8e6d-abf87dd36f6d",
+              "name": "run_id",
+              "value": "={{ $json.run_id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "2ec76200-6b46-4e41-ab3f-6da6865c69b9",
+      "name": "Run 404 Error"
+    }
+  ],
+  "connections": {
+    "Extract run_id": {
+      "main": [
+        [
+          {
+            "node": "Get run_id SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get run_id SQL query": {
+      "main": [
+        [
+          {
+            "node": "Normalizer Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Run 404 Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Events SQL Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizer Code": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Events SQL Query": {
+      "main": [
+        [
+          {
+            "node": "Parse Events Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get run_id": {
+      "main": [
+        [
+          {
+            "node": "Extract run_id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Events Query": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {}
+}

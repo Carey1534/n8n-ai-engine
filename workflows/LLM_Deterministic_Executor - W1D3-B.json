@@ -1,0 +1,642 @@
+{
+  "name": "LLM_Deterministic_Executor - W1D3-B",
+  "nodes": [
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {
+          "maxTokens": 400,
+          "temperature": 0,
+          "topP": 1
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -1648,
+        800
+      ],
+      "id": "5aa3bcfc-f68f-43ff-b7ca-929702359e7b",
+      "name": "OpenAI Chat Model2"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {
+          "frequencyPenalty": 0,
+          "presencePenalty": 0,
+          "temperature": 0,
+          "topP": 1
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -624,
+        672
+      ],
+      "id": "ac52bcad-6126-4162-b16d-54b1852b8c80",
+      "name": "OpenAI Chat Model3"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Return JSON ONLY in this schema:\n\n{\n  \"final_answer\": string,\n  \"confidence\": number between 0 and 1,\n  \"actions\": array of strings,\n  \"needs_human_review\": boolean,\n  \"failure_reason\": string or null\n}\n\nUser input:\n{{$json.input}}\n",
+        "options": {
+          "systemMessage": "You are a system component. \nYou must return ONLY valid JSON.\nThe JSON must strictly conform to the provided schema.\nNo explanations. No markdown. No comments.\nIf you cannot comply, still return valid JSON with failure_reason populated.\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        -1728,
+        576
+      ],
+      "id": "bd82a86d-70fd-4080-ae13-79fceb8ba007",
+      "name": "LLM Call Primary",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=The previous response failed schema validation for this reason:\n\nError:\n{{$json.error}}\n\nFix the output.\nReturn ONLY valid JSON matching the original schema.\n",
+        "options": {
+          "systemMessage": "You are a deterministic system component.\n\nYou MUST return valid JSON matching the exact schema provided.\nDo not include explanations, markdown, or commentary.\nIf unsure, set needs_human_review = true.\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        -704,
+        448
+      ],
+      "id": "284b82ca-3175-44cb-8ef4-f0539c432099",
+      "name": "Repair LLM",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "let output;\n\ntry {\n  output = JSON.parse($json.output);\n} catch (e) {\n  return {\n    valid: false,\n    error: \"Invalid JSON\"\n  };\n}\n\nconst requiredKeys = [\n  \"final_answer\",\n  \"confidence\",\n  \"actions\",\n  \"needs_human_review\",\n  \"failure_reason\"\n];\n\nfor (const key of requiredKeys) {\n  if (!(key in output)) {\n    return { valid: false, error: `Missing key: ${key}` };\n  }\n}\n\nif (typeof output.confidence !== \"number\" ||\n    output.confidence < 0 ||\n    output.confidence > 1) {\n  return { valid: false, error: \"Invalid confidence value\" };\n}\n\nreturn {\n  valid: true,\n  parsed: output\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1376,
+        576
+      ],
+      "id": "eee5ecd3-5e06-4bcb-b2d9-e71b90e3942f",
+      "name": "JSON validate"
+    },
+    {
+      "parameters": {
+        "tableId": "llm_runs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "run_uuid",
+              "fieldValue": "={{ $('When Executed by Another Workflow').first().json.run_uuid }}"
+            },
+            {
+              "fieldId": "created_at",
+              "fieldValue": "={{ $now }}"
+            },
+            {
+              "fieldId": "model",
+              "fieldValue": "={{ $json.model }}"
+            },
+            {
+              "fieldId": "valid_json",
+              "fieldValue": "={{ $json.valid_json }}"
+            },
+            {
+              "fieldId": "was_repaired",
+              "fieldValue": "={{ $json.was_repaired }}"
+            },
+            {
+              "fieldId": "confidence",
+              "fieldValue": "={{ $json.confidence }}"
+            },
+            {
+              "fieldId": "needs_review",
+              "fieldValue": "={{ $json.needs_review }}"
+            },
+            {
+              "fieldId": "failure_reason",
+              "fieldValue": "={{ $json.failure_reason }}"
+            },
+            {
+              "fieldId": "latency_ms",
+              "fieldValue": "=  {{ Date.now() - $json.start_time_ms }}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "={{ $json.status }}"
+            },
+            {
+              "fieldId": "run_uuid",
+              "fieldValue": "={{ $('When Executed by Another Workflow').first().json.run_uuid }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        976,
+        576
+      ],
+      "id": "1c62eb37-9fdc-470b-8b99-4477375ac1c8",
+      "name": "Place data in DB"
+    },
+    {
+      "parameters": {
+        "jsCode": "let output;\n\ntry {\n  output = JSON.parse($input.first().json.output);\n} catch (e) {\n  return [\n    {\n      json: {\n        valid: false,\n        error_message: \"Invalid JSON\"\n      }\n    }\n  ];\n}\n\nconst requiredKeys = [\n  \"final_answer\",\n  \"confidence\",\n  \"actions\",\n  \"needs_human_review\",\n  \"failure_reason\"\n];\n\nfor (const key of requiredKeys) {\n  if (!(key in output)) {\n    return [\n      {\n        json: {\n          valid: false,\n          error_message: `Missing key: ${key}`\n        }\n      }\n    ];\n  }\n}\n\nif (\n  typeof output.confidence !== \"number\" ||\n  output.confidence < 0 ||\n  output.confidence > 1\n) {\n  return [\n    {\n      json: {\n        valid: false,\n        error_message: \"Confidence out of range\"\n      }\n    }\n  ];\n}\n\nreturn [\n  {\n    json: {\n      valid: true,\n      parsed: output\n    }\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -352,
+        448
+      ],
+      "id": "44f94520-39c9-4dac-b6a8-d82bdea0a794",
+      "name": "JSON validate repair"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0933223e-f0f8-4782-ac60-6edb389a010d",
+              "name": "valid",
+              "value": "={{ $json.valid }}",
+              "type": "boolean"
+            },
+            {
+              "id": "6c40d1a7-fcae-4743-9cce-4c4d6732d984",
+              "name": "error_message",
+              "value": "={{ $json.error_message }}",
+              "type": "string"
+            },
+            {
+              "id": "abbfb839-0059-4de7-8d12-a02515c4f5c9",
+              "name": "was_repaired",
+              "value": true,
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -128,
+        448
+      ],
+      "id": "abf54ba6-f8e7-47bc-827f-3dd878525906",
+      "name": "Set values"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "87d5d59a-c385-4308-ab0d-6ce1b6d19e1e",
+              "name": "run_id",
+              "value": "={{ $('When Executed by Another Workflow').item.json.run_id }}",
+              "type": "string"
+            },
+            {
+              "id": "610350b8-f0eb-49e8-bd61-ab86ae8c5f39",
+              "name": "timestamp",
+              "value": "={{ $('When Executed by Another Workflow').item.json.timestamp }}",
+              "type": "string"
+            },
+            {
+              "id": "2f121f1f-0420-4af3-a9d6-f08c649b82ff",
+              "name": "model",
+              "value": "={{ $('When Executed by Another Workflow').item.json.model }}",
+              "type": "string"
+            },
+            {
+              "id": "d23bd544-9731-4ae7-8272-4c5116bb14f7",
+              "name": "temperature",
+              "value": "={{ $('When Executed by Another Workflow').item.json.temperature }}",
+              "type": "string"
+            },
+            {
+              "id": "84503b94-3af4-4a17-9f01-13389f4d370d",
+              "name": "max_tokens",
+              "value": "={{ $('When Executed by Another Workflow').item.json.max_tokens }}",
+              "type": "string"
+            },
+            {
+              "id": "cd91c291-56a8-4f08-87a1-42476d39b5f5",
+              "name": "start_time_ms",
+              "value": "={{ $('When Executed by Another Workflow').item.json.start_time_ms }}",
+              "type": "string"
+            },
+            {
+              "id": "4f6b2d6e-d8c1-4b5d-b0e9-9fc8c070e35b",
+              "name": "parsed.final_answer",
+              "value": "={{ $json.parsed.final_answer }}",
+              "type": "string"
+            },
+            {
+              "id": "d07b5b86-3ac7-49e4-8799-46478e57bb98",
+              "name": "parsed.confidence",
+              "value": "={{ $json.parsed.confidence }}",
+              "type": "number"
+            },
+            {
+              "id": "0e142198-578b-48d8-81e6-ebf2ab400cd7",
+              "name": "parsed.needs_human_review",
+              "value": "={{ $json.parsed.needs_human_review }}",
+              "type": "boolean"
+            },
+            {
+              "id": "f0d3b72a-a985-45ae-b440-8bf553572574",
+              "name": "parsed.failure_reason",
+              "value": "={{ $json.parsed.failure_reason }}",
+              "type": "string"
+            },
+            {
+              "id": "fd86e7f5-b5ca-42ce-89af-b0c7988ff7d5",
+              "name": "input_hash",
+              "value": "={{ $('When Executed by Another Workflow').item.json.input_hash }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -928,
+        448
+      ],
+      "id": "c29784ce-be47-495c-8ac8-3f2cb48189d3",
+      "name": "Prepare repair prompt"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "dc80fe78-6518-4ea6-8bdf-128ec808fa96",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        96,
+        576
+      ],
+      "id": "add95700-727f-4d41-af1f-aa1042cd4d87",
+      "name": "IF : Repair successful"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{ \n  \"Message\" : \"Status Repaired. Success!\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        320,
+        480
+      ],
+      "id": "5652cec9-d463-413c-9354-67f0ab156939",
+      "name": "Successful Repair"
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  final_answer: \"Unable to generate a reliable response automatically.\",\n  confidence: 0,\n  actions: [],\n  needs_human_review: true,\n  failure_reason: \"Schema validation failed after repair\",\n  valid: $input.first().json.valid,\n  error_message: $input.first().json.error_message,\n  was_repaired: $input.first().json.was_repaired\n};\n\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        320,
+        672
+      ],
+      "id": "87853399-8c1c-43c1-b49c-62e921c8763f",
+      "name": "Fallback response"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "035eaec0-aed0-40eb-a537-3376458682e0",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -1152,
+        576
+      ],
+      "id": "15bc74b3-de05-40c1-a797-f0668341ed4f",
+      "name": "IF : requires repair"
+    },
+    {
+      "parameters": {
+        "content": "## Fallback Response",
+        "height": 816,
+        "width": 976
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        0,
+        0
+      ],
+      "typeVersion": 1,
+      "id": "35380853-9931-4d03-9383-e037cdafd18f",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "## Repair\n",
+        "height": 720,
+        "width": 1232,
+        "color": 2
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1200,
+        80
+      ],
+      "typeVersion": 1,
+      "id": "2306a577-3084-473f-8a0e-01b183fc4765",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1952,
+        576
+      ],
+      "id": "40749913-abc8-4985-b741-2069ac2b9eae",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize Executor Output — SINGLE TERMINAL CONTRACT\n\nconst item = $json;\nconst caller = $items(\"When Executed by Another Workflow\")?.[0]?.json ?? {};\n\n// Compute status ONCE\nlet status;\nif (item.valid_json) {\n  status = 'success';\n} else if (item.was_repaired) {\n  status = 'repaired';\n} else {\n  status = 'fallback';\n}\n\nreturn {\n  // Identity\n  run_uuid: item.run_uuid ?? caller.run_uuid ?? null,\n  run_id: $execution.id,\n\n  // Outcome\n  status,\n\n  // Model info\n  model: item.model ?? \"gpt-4.1-mini\",\n  input_hash: caller.input_hash ?? null,\n\n  // Validation flags\n  valid_json: item.valid_json ?? false,\n  was_repaired: item.was_repaired ?? false,\n\n  // Quality signals\n  confidence:\n    typeof item.parsed?.confidence === \"number\"\n      ? item.parsed.confidence\n      : 0,\n\n  needs_review:\n    item.parsed?.needs_human_review ??\n    item.needs_review ??\n    true,\n\n  failure_reason:\n    item.failure_reason ??\n    item.error_message ??\n    item.parsed?.failure_reason ??\n    (item.needs_review ? \"Unspecified failure\" : null),\n\n  // Performance\n  latency_ms:\n    typeof item.latency_ms === \"number\"\n      ? item.latency_ms\n      : null,\n\n  start_time_ms: caller.start_time_ms ?? null,\n\n  // Errors\n  error_message: item.error_message ?? null\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        576
+      ],
+      "id": "004e44a1-28c4-4f93-9a83-d4e39326ccd8",
+      "name": "Normalize output values"
+    }
+  ],
+  "connections": {
+    "OpenAI Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "LLM Call Primary",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model3": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Repair LLM",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Call Primary": {
+      "main": [
+        [
+          {
+            "node": "JSON validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Repair LLM": {
+      "main": [
+        [
+          {
+            "node": "JSON validate repair",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "JSON validate": {
+      "main": [
+        [
+          {
+            "node": "IF : requires repair",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "JSON validate repair": {
+      "main": [
+        [
+          {
+            "node": "Set values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set values": {
+      "main": [
+        [
+          {
+            "node": "IF : Repair successful",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare repair prompt": {
+      "main": [
+        [
+          {
+            "node": "Repair LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF : Repair successful": {
+      "main": [
+        [
+          {
+            "node": "Successful Repair",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fallback response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF : requires repair": {
+      "main": [
+        [
+          {
+            "node": "Prepare repair prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF : Repair successful",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fallback response": {
+      "main": [
+        [
+          {
+            "node": "Normalize output values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Successful Repair": {
+      "main": [
+        [
+          {
+            "node": "Normalize output values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "LLM Call Primary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize output values": {
+      "main": [
+        [
+          {
+            "node": "Place data in DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {
+    "When Executed by Another Workflow": [
+      {
+        "json": {
+          "id": "7244efc6-05b3-4830-9e37-898629986f7a",
+          "run_id": "5150",
+          "created_at": "2026-01-10T21:43:05.308339+00:00",
+          "model": "gpt-4.1-mini",
+          "input_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "valid_json": null,
+          "repaired": null,
+          "confidence": null,
+          "needs_review": null,
+          "failure_reason": null,
+          "latency_ms": null,
+          "run_uuid": "85387993-139f-45f2-b490-4599df273ab6"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  }
+}

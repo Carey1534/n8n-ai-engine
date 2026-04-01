@@ -1,0 +1,106 @@
+{
+  "name": "API_runs_list_W3D5_1",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const q = JSON.query || {};\nlet limit = parseInt(q.limit ?? \"50\", 10);\nif (Number.isNaN(limit)) limit = 50;\nlimit = Math.max(1, Math.min(limit, 200));\nreturn [{ limit }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        0
+      ],
+      "id": "3dbd188d-ba1d-4d21-94ee-c7ed6a3d60bc",
+      "name": "Parse limit"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  run_id,\n  created_at,\n  channel,\n  message_text,\n  final_intent,\n  final_confidence,\n  route_source,\n  shadow_intent,\n  shadow_confidence,\n  disagree,\n  disagree_reason,\n  drift_score,\n  decision_trace,\n  needs_human_review\nfrom w3_router_runs\norder by created_at desc\nlimit {{$json.limit}};\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        416,
+        0
+      ],
+      "id": "039d81dd-aee3-4fc4-b5ad-a3bc6e3c669c",
+      "name": "SQL query"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        624,
+        0
+      ],
+      "id": "ae622870-3b0e-451b-b728-03613f11f25f",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "path": "api/runs",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "5c7d5151-45bb-4229-be1d-b175e86ba9be",
+      "name": "API runs",
+      "webhookId": "fe7d3fcc-8c3a-4c67-970b-5e26918e79c1"
+    }
+  ],
+  "connections": {
+    "Parse limit": {
+      "main": [
+        [
+          {
+            "node": "SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL query": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API runs": {
+      "main": [
+        [
+          {
+            "node": "Parse limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {}
+}

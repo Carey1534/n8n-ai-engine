@@ -1,0 +1,287 @@
+{
+  "name": "ReviewRiskScore_LogOnly_W4D1",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "6ff9110c-0b8b-4616-8d08-3a9be03afa1e",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code node\nconst run_id = $json.run_id;\n\nif (!run_id || typeof run_id !== 'string') {\n  throw new Error('Missing run_id');\n}\n\n// Basic UUID check (good enough for day 1)\nconst uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;\nif (!uuidRe.test(run_id)) {\n  throw new Error(`Invalid run_id UUID: ${run_id}`);\n}\n\nreturn [{ json: { run_id } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "f255f811-295f-4c41-89f4-def1b58aa26e",
+      "name": "Validate run_id"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  id,\n  name,\n  version,\n  status,\n  model_type,\n  weights_json,\n  feature_schema,\n  threshold\nfrom w4_ai_ml_models\nwhere name = 'review_risk'\n  and version = 1\nlimit 1;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        896,
+        0
+      ],
+      "id": "2a24906f-adb2-4318-8ad2-d3040bedf8b1",
+      "name": "Get review_risk model"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  id as run_id,\n  confidence\nfrom ai_runs\nwhere id = '{{ $('Validate run_id').item.json.run_id }}'\nlimit 1;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "fed322e7-4306-4d66-a790-a4c9612c1e52",
+      "name": "Fetch run data",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pull model row\nconst modelItem = $items(\"Get review_risk model\", 0)[0]?.json;\nif (!modelItem) throw new Error(\"Model row missing\");\n\nconst weights_json = modelItem.weights_json;   // JSONB should come through as object\nconst feature_schema = modelItem.feature_schema;\nconst threshold = Number(modelItem.threshold);\n\n// Pull run row\nconst runItem = $items(\"Fetch run data\", 0)[0]?.json;\nif (!runItem) throw new Error(\"Run row missing\");\n\n// Extract raw features\nlet confidence = runItem.confidence;\nlet repair_count = runItem.repair_count;\n\n// If repair_count not present, use optional event count node\nif (repair_count === undefined || repair_count === null) {\n  const evItems = $items(\"Count repair events\", 0);\n  repair_count = evItems?.length ? evItems.length : 0;\n}\n\n// Imputation rules from feature_schema (day 1: only confidence -> 0)\nif (confidence === null || confidence === undefined || Number.isNaN(Number(confidence))) {\n  confidence = 0;\n}\n\n// Normalize types\nconfidence = Number(confidence);\nrepair_count = Number(repair_count);\n\n// Guardrails\nif (!Number.isFinite(confidence)) confidence = 0;\nif (!Number.isFinite(repair_count)) repair_count = 0;\n\nreturn [{\n  json: {\n    run_id: runItem.run_id,\n    model_name: modelItem.name,\n    model_version: modelItem.version,\n    threshold,\n    weights_json,\n    feature_schema,\n    features: { confidence, repair_count }\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        0
+      ],
+      "id": "d697e5d8-b10a-4a08-8939-8ebb25420580",
+      "name": "Build features"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { weights_json, features } = $json;\n\n// weights_json format:\n// { intercept: <number>, weights: { confidence: <number>, repair_count: <number> } }\n\nconst intercept = Number(weights_json.intercept ?? 0);\nconst weights = weights_json.weights ?? {};\n\nfunction sigmoid(z) {\n  // Avoid overflow\n  if (z < -50) return 0;\n  if (z > 50) return 1;\n  return 1 / (1 + Math.exp(-z));\n}\n\nlet z = intercept;\n\n// Apply weights for known features\nfor (const [k, x] of Object.entries(features)) {\n  const w = Number(weights[k] ?? 0);\n  z += w * Number(x);\n}\n\nconst p_review = sigmoid(z);\n\n// Logging-only decision (do not route)\nconst decision = \"LOG_ONLY\";\n\nreturn [{\n  json: {\n    ...$json,\n    z,\n    p_review,\n    decision\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        0
+      ],
+      "id": "55450ad4-9309-4765-a469-93324903f0ea",
+      "name": "Compute p_review"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into w4_ai_run_ml_scores (\n  run_id,\n  model_name,\n  model_version,\n  p_review,\n  threshold,\n  decision,\n  features_json\n) values (\n  '{{ $json.run_id }}',\n  '{{ $json.model_name }}',\n  {{ $json.model_version }},\n  {{ $json.p_review }},\n  {{ $json.threshold }},\n  'LOG_ONLY',\n  '{{ JSON.stringify($json.features) }}'::jsonb\n);\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2016,
+        0
+      ],
+      "id": "e47134e1-9005-4e43-b6ca-2dde7a82e352",
+      "name": "Insert ML score"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into w4_ai_sys_run_events (\n  run_id,\n  step_name,\n  payload_preview\n) values (\n  '{{ $('Compute p_review').item.json.run_id }}',\n  'ML_SCORE_REVIEW_RISK',\n  jsonb_build_object(\n    'model', '{{ $('Compute p_review').item.json.model_name }}',\n    'version', {{ $('Compute p_review').item.json.model_version }},\n    'p_review', {{ $('Compute p_review').item.json.p_review }},\n    'features', '{{ JSON.stringify($('Compute p_review').item.json.features) }}'::jsonb\n  )\n);\n\n\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2240,
+        0
+      ],
+      "id": "aa9d20e1-fb51-4867-9f97-6d9418517a10",
+      "name": "Log ML Event"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c0e9aac4-abcb-4f69-8dbf-7fb24f4636b0",
+              "name": "run_id",
+              "value": "e2709df1-3921-4e6d-9dd6-6a2bda5ef44a",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        0
+      ],
+      "id": "39fb5292-084e-45d2-b082-513e1b5dfd61",
+      "name": "Test run_id"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  count(*)::int as repair_count\nfrom w4_ai_sys_run_events\nwhere run_id = '{{ $json.run_id }}'\n  and step_name = 'LLM_REPAIR';\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "6c66766d-8e97-4b6a-821e-fcad0f565a7a",
+      "name": "Count repair events"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ai_sys_runs (\n  run_id,\n  workflow_name,\n  created_at,\n  status\n) VALUES (\n  '{{ $('Test run_id').item.json.run_id }}',\n  'ReviewRiskScore_LogOnly_W4D1',\n  NOW(),\n  'running'\n)\nON CONFLICT (run_id) DO NOTHING\nRETURNING *;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        672,
+        0
+      ],
+      "id": "8bc1e3b4-dc5e-4e6c-9e68-dbf9197cc38c",
+      "name": "Create run record"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Test run_id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate run_id": {
+      "main": [
+        [
+          {
+            "node": "Create run record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get review_risk model": {
+      "main": [
+        [
+          {
+            "node": "Fetch run data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch run data": {
+      "main": [
+        [
+          {
+            "node": "Count repair events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build features": {
+      "main": [
+        [
+          {
+            "node": "Compute p_review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute p_review": {
+      "main": [
+        [
+          {
+            "node": "Insert ML score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert ML score": {
+      "main": [
+        [
+          {
+            "node": "Log ML Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test run_id": {
+      "main": [
+        [
+          {
+            "node": "Validate run_id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count repair events": {
+      "main": [
+        [
+          {
+            "node": "Build features",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create run record": {
+      "main": [
+        [
+          {
+            "node": "Get review_risk model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {}
+}

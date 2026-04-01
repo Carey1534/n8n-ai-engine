@@ -1,0 +1,748 @@
+{
+  "name": "Intent-First Routing+retrieval gating-W2D5",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1920,
+        672
+      ],
+      "id": "f704eff8-af63-46c3-9c96-a2e7b0a5d357",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "rag_golden_queries_w2",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "surface",
+              "condition": "eq",
+              "keyValue": "knowledge_base"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1472,
+        672
+      ],
+      "id": "7ad5890f-56ce-46a1-bdab-ab73a3dc8945",
+      "name": "Get many rows"
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -1296,
+        368
+      ],
+      "id": "7739841e-4a73-483a-b002-70af00195bc6",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "mode": "load",
+        "tableName": {
+          "__rl": true,
+          "value": "rag_golden_queries_w2",
+          "mode": "list",
+          "cachedResultName": "rag_golden_queries_w2"
+        },
+        "prompt": "={{ $json.query_text }}",
+        "topK": 5,
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "intent",
+                "value": "={{ $json.intent }}"
+              }
+            ]
+          }
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "id": "84928630-0374-4aeb-9ac0-126c3ae6f607",
+      "name": "Supabase Vector Store"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        80,
+        224
+      ],
+      "id": "c5ac7a3d-657f-4d3f-b6f4-db6526625e3c",
+      "name": "Embeddings OpenAI"
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "rag_test_results",
+          "mode": "list",
+          "cachedResultName": "rag_test_results"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "similarity_score": 0,
+            "created_at": "={{ $now.toFormat('yyyy-MM-dd_HHmmss') }}",
+            "test_run_id": "=test_run_{{ $now.toFormat('yyyy-MM-dd_HHmmss') }}",
+            "query_id": "={{ $('Match format').item.json.query_id }}",
+            "query_text": "={{ $('Normalize values').item.json.query_text }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "test_run_id",
+              "displayName": "test_run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "query_id",
+              "displayName": "query_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "query_text",
+              "displayName": "query_text",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "difficulty",
+              "displayName": "difficulty",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "expected_doc_id",
+              "displayName": "expected_doc_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "retrieved_doc_id",
+              "displayName": "retrieved_doc_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "similarity_score",
+              "displayName": "similarity_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "result",
+              "displayName": "result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "evaluation",
+              "displayName": "evaluation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "all_matches",
+              "displayName": "all_matches",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "object",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        576,
+        96
+      ],
+      "id": "63d6c8a1-1282-4595-b4f6-c5c4bae3817c",
+      "name": "Insert rows in a table"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get all retrieved items for THIS query\nconst items = $items();\n\n// Pull query-level fields from the first item\nconst query_text = items[0].json.query_text;\nconst expected_doc_id = items[0].json.expected_doc_id;\n\n// Build matches array\nconst matches = items.map(i => ({\n  doc_id:\n    i.json.document?.metadata?.doc_id ??\n    i.json.document?.metadata?.topic ??\n    null,\n  similarity: 1 - (i.json.score ?? 0),\n  content: i.json.document?.pageContent ?? \"\"\n}));\n\nreturn {\n  query_text,\n  expected_doc_id,\n  matches\n};\n\nreturn {\n  query_text: $json.query_text,\n  expected_doc_id: $json.expected_doc_id,\n    query_text,\n    expected_doc_id,\n    matches,\n\n  match: {\n    doc_id:\n      $json.document?.metadata?.doc_id ??\n      $json.document?.metadata?.topic ??\n      null,\n    similarity: $json.score ?? 0,\n    content: $json.document?.pageContent ?? \"\"\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        352,
+        96
+      ],
+      "id": "0bf065c0-081b-49bd-8046-b6dae6a442cb",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Classify the intent of the following user request.\n\nReturn JSON only.\n\nUser request:\n{{ $json.query_text}}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are an intent classification system.\n\nYou must output ONLY valid JSON.\nYou must not include any text before or after the JSON.\nYou must not include line breaks outside JSON.\n\nAllowed intents:\nPASSWORD_RESET\nSHIPPING_INFO\nBILLING\nACCOUNT_ACCESS\nGENERAL_SUPPORT\nUNKNOWN\n\nRules:\n- Return exactly one intent\n- UNKNOWN must have confidence <= 0.4\n- High confidence requires clear evidence in the text\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -800,
+        400
+      ],
+      "id": "674a5d75-ef53-4c74-bd66-9d8e884551bd",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -784,
+        624
+      ],
+      "id": "21ef5207-c087-47ff-95a1-d118b84c23c1",
+      "name": "OpenAI Chat Model"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c01a3f2f-f035-4f82-a05a-d3e2f7b2d55e",
+              "name": "run_id",
+              "value": "={{ $json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "5acebe01-83a2-45c6-9075-26e8b602cef4",
+              "name": "query_text",
+              "value": "={{ $json.query_text }}",
+              "type": "string"
+            },
+            {
+              "id": "91fabe72-fdf2-4ac0-abd8-19a1f48d137e",
+              "name": "expected_doc_id",
+              "value": "={{ $json.expected_doc_id }}",
+              "type": "string"
+            },
+            {
+              "id": "eb699f0e-9b65-453d-bc57-35205b9d3581",
+              "name": "expected_answer_contains",
+              "value": "={{ $json.expected_answer_contains }}",
+              "type": "string"
+            },
+            {
+              "id": "7dc02501-c524-4b42-a954-d25da1a6c870",
+              "name": "surface",
+              "value": "={{ $json.surface }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1024,
+        400
+      ],
+      "id": "458f0d9b-b124-4fc3-b855-fc551864956e",
+      "name": "Normalize values"
+    },
+    {
+      "parameters": {
+        "jsCode": "const matches = $json.matches || [];\n\nconst top1 = matches[0] || {};\nconst top2 = matches[1] || {};\n\nconst top1_doc_id = top1.doc_id ?? null;\nconst top1_similarity = top1.similarity ?? 0;\nconst top2_similarity = top2.similarity ?? 0;\n\nconst margin = top1_similarity - top2_similarity;\nconst expected = $json.expected_doc_id;\n\nconst hit_at_1 = top1_doc_id === expected;\nconst hit_at_k = matches.some(m => m.doc_id === expected);\n\n// temporary gates\nconst S_min = 0.78;\nconst M_min = 0.04;\n\nlet route_suggested;\nif (top1_similarity < S_min) {\n  route_suggested = \"FALLBACK\";\n} else if (margin < M_min) {\n  route_suggested = \"REVIEW_NEEDED\";\n} else {\n  route_suggested = \"ANSWER\";\n}\n\nreturn {\n  ...$json,\n  top1_doc_id,\n  top1_similarity,\n  top2_similarity,\n  margin,\n  hit_at_1,\n  hit_at_k,\n  route_suggested\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        896
+      ],
+      "id": "54b09f53-9da9-4c61-9a57-68f90d6b2174",
+      "name": "Match format"
+    },
+    {
+      "parameters": {
+        "jsCode": "let parsed;\n\n// Handle raw string or object\ntry {\n  if (typeof $json === 'string') {\n    parsed = JSON.parse($json);\n  } else if ($json.output) {\n    parsed = JSON.parse($json.output);\n  } else {\n    parsed = $json;\n  }\n} catch (e) {\n  return [{\n    intent: \"UNKNOWN\",\n    confidence: 0.0,\n    intent_route: \"INTENT_FALLBACK\",\n    parse_error: true\n  }];\n}\n\nconst intent = parsed.intent;\nconst confidence = parsed.confidence ?? 0.0;\n\n// Enforce semantic rules\nlet intent_route;\n\nif (intent === \"UNKNOWN\" && confidence > 0.4) {\n  intent_route = \"INTENT_FALLBACK\";\n} else if (confidence >= 0.8 && intent !== \"UNKNOWN\") {\n  intent_route = \"INTENT_ROUTED\";\n} else if (confidence >= 0.5) {\n  intent_route = \"INTENT_CLARIFY\";\n} else {\n  intent_route = \"INTENT_FALLBACK\";\n}\n\nreturn [{\n  ...parsed,\n  intent_route,\n  intent_source: \"llm\"\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        400
+      ],
+      "id": "c17be5b4-7d4c-4a49-b4f5-74272ebc469e",
+      "name": "Intent gate"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.intent_route }}",
+                    "rightValue": "INTENT_ROUTED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "81c9a36f-c83d-4a09-a596-087476fe65da"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ROUTED"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "de458691-cba8-4704-b6c4-e0416b5d95fa",
+                    "leftValue": "={{ $json.intent_route }}",
+                    "rightValue": "INTENT_FALLBACK",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "FALLBACK"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "8f66c2d0-dfca-4378-a977-b5eacd77fb2b",
+                    "leftValue": "={{ $json.intent_route }}",
+                    "rightValue": "INTENT_CLARIFY",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "CLARIFY"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -224,
+        384
+      ],
+      "id": "c61e8361-84b6-43d5-9526-5317b6f2d4b0",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d6d08302-5455-49f5-bcdf-b6590340f186",
+              "name": "FALLBACK_RESPONSE",
+              "value": "I’m not fully sure what you need yet. Can you provide a bit more detail or would you like help from a human?",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        64,
+        400
+      ],
+      "id": "32efd1a5-6ae8-4d0b-9d84-2f13b9b26ffd",
+      "name": "FALLBACK_RESPONSE"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {
+          "maxTokens": 100,
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        80,
+        928
+      ],
+      "id": "a297e1ba-b4e2-4d8d-8717-116c368b18ad",
+      "name": "OpenAI Chat Model1"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Classify the intent of the following user request:\n\n{{ $json.pageContent || $json.input_text }}\n",
+        "options": {
+          "systemMessage": "You are an intent classification system.\n\nYou do not answer questions.\nYou do not explain solutions.\nYou do not retrieve information.\n\nYour only task is to classify the user's intent into ONE of the allowed labels\nand return a strict JSON object.\n\nIf the intent is unclear, return UNKNOWN with low confidence.\n\nThe response must be valid JSON with the following fields:\n\n- intent: one of PASSWORD_RESET, SHIPPING_INFO, BILLING, ACCOUNT_ACCESS, GENERAL_SUPPORT, UNKNOWN\n- confidence: number between 0 and 1\n- reason: short explanation\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        0,
+        704
+      ],
+      "id": "bdb2e0f5-33b2-4ef2-a101-d85abd115a43",
+      "name": "LLM Node"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2ca1febc-44fe-448d-bcb2-415ec397c97f",
+              "name": "INPUT_TEXT",
+              "value": "I forgot my password",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1696,
+        672
+      ],
+      "id": "c531a23e-b0f2-41e7-a033-dfdaf6514c53",
+      "name": "TEST_INPUT"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "TEST_INPUT",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get many rows": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "Normalize values",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Vector Store": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings OpenAI": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Supabase Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert rows in a table": {
+      "main": [
+        [
+          {
+            "node": "Match format",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Insert rows in a table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Intent gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize values": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match format": {
+      "main": [
+        [
+          {
+            "node": "Get many rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Intent gate": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Supabase Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FALLBACK_RESPONSE",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LLM Node",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "LLM Node",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TEST_INPUT": {
+      "main": [
+        [
+          {
+            "node": "Get many rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {
+    "When clicking ‘Execute workflow’": [
+      {
+        "json": {},
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  }
+}

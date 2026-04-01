@@ -1,0 +1,827 @@
+{
+  "name": "Deterministic LLM Response Module - W1D4-5",
+  "nodes": [
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {
+          "maxTokens": 400,
+          "temperature": 0,
+          "topP": 1
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -992,
+        784
+      ],
+      "id": "69f47305-7662-40dd-9329-61e8dd7e8941",
+      "name": "OpenAI Chat Model2"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {
+          "frequencyPenalty": 0,
+          "presencePenalty": 0,
+          "temperature": 0,
+          "topP": 1
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        240,
+        656
+      ],
+      "id": "59d47e9a-d49c-4a7b-a315-679274f20f0c",
+      "name": "OpenAI Chat Model3"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=User input:\n{{$json.llm_input}}\n\nReturn JSON ONLY in this schema:\n\n{\n  \"final_answer\": string,\n  \"confidence\": number between 0 and 1,\n  \"actions\": array of strings,\n  \"needs_human_review\": boolean,\n  \"failure_reason\": string or null\n}\n\nIf you cannot comply, set:\n- needs_human_review = true\n- failure_reason = explanation\n",
+        "options": {
+          "systemMessage": "You are a deterministic system component.\nYou must return ONLY valid JSON.\nThe JSON must strictly conform to the provided schema.\nNo explanations. No markdown, comments or text outside JSON.\nIf you cannot comply, still return valid JSON with failure_reason populated.\nIf you are unsure, set needs_human_review=true.\n\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        -1072,
+        560
+      ],
+      "id": "9f44d6af-428e-4132-9ae9-33c07541e7a7",
+      "name": "LLM Call Primary",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=The previous response failed schema validation for this reason:\n\nError:\n{{$json.error}}\n\nFix the output.\nReturn ONLY valid JSON matching the original schema.\n",
+        "options": {
+          "systemMessage": "You are correcting structure only.\nDo NOT add, remove, or reinterpret information.\nFix formatting and schema issues only.\nReturn ONLY valid JSON matching the schema.\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        160,
+        432
+      ],
+      "id": "ea4c5300-0abd-445d-a050-27db8d13f6d3",
+      "name": "Repair LLM",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "let output;\n\n// 1. Parse JSON strictly\ntry {\n  output = typeof $json.output === \"string\"\n    ? JSON.parse($json.output)\n    : $json.output;\n} catch (e) {\n  return {\n    valid: false,\n    error: \"Invalid JSON: parse failure\",\n    attempt: typeof $json.attempt === \"number\" ? $json.attempt : 1,\n    max_attempt: typeof $json.max_attempt === \"number\" ? $json.max_attempt : 2\n  };\n}\n\n// 2. Compute control state ONCE (critical)\nconst attempt =\n  typeof $json.attempt === \"number\" ? $json.attempt : 1;\n\nconst max_attempt =\n  typeof $json.max_attempt === \"number\" ? $json.max_attempt : 2;\n\n// 3. Enforce object type\nif (typeof output !== \"object\" || Array.isArray(output) || output === null) {\n  return {\n    valid: false,\n    error: \"Output is not a JSON object\",\n    parsed: output,\n    attempt,\n    max_attempt\n  };\n}\n\n// 4. Required schema keys\nconst requiredKeys = [\n  \"final_answer\",\n  \"confidence\",\n  \"actions\",\n  \"needs_human_review\",\n  \"failure_reason\"\n];\n\nfor (const key of requiredKeys) {\n  if (!(key in output)) {\n    return {\n      valid: false,\n      error: `Missing key: ${key}`,\n      parsed: output,\n      attempt,\n      max_attempt\n    };\n  }\n}\n\n// 5. Type enforcement\nif (typeof output.final_answer !== \"string\") {\n  return {\n    valid: false,\n    error: \"final_answer must be a string\",\n    parsed: output,\n    attempt,\n    max_attempt\n  };\n}\n\nif (\n  typeof output.confidence !== \"number\" ||\n  output.confidence < 0 ||\n  output.confidence > 1\n) {\n  return {\n    valid: false,\n    error: \"confidence must be a number between 0 and 1\",\n    parsed: output,\n    attempt,\n    max_attempt\n  };\n}\n\nif (!Array.isArray(output.actions)) {\n  return {\n    valid: false,\n    error: \"actions must be an array\",\n    parsed: output,\n    attempt,\n    max_attempt\n  };\n}\n\nif (typeof output.needs_human_review !== \"boolean\") {\n  return {\n    valid: false,\n    error: \"needs_human_review must be boolean\",\n    parsed: output,\n    attempt,\n    max_attempt\n  };\n}\n\nif (\n  output.failure_reason !== null &&\n  typeof output.failure_reason !== \"string\"\n) {\n  return {\n    valid: false,\n    error: \"failure_reason must be null or string\",\n    parsed: output,\n    attempt,\n    max_attempt\n  };\n}\n\n// 6. Reject unexpected keys (schema lock)\nconst allowedKeys = new Set(requiredKeys);\nfor (const key of Object.keys(output)) {\n  if (!allowedKeys.has(key)) {\n    return {\n      valid: false,\n      error: `Unexpected key: ${key}`,\n      parsed: output,\n      attempt,\n      max_attempt\n    };\n  }\n}\n\n// 7. Semantic coherence rules (PRODUCTION)\n\n// 7a. Human review requires explicit reason\nif (output.needs_human_review === true && !output.failure_reason) {\n  return {\n    valid: false,\n    error: \"Human review requested without failure_reason\",\n    parsed: output,\n    attempt,\n    max_attempt\n  };\n}\n\n// 7b. Low confidence cannot pass silently\nif (output.needs_human_review === false && output.confidence < 0.3) {\n  return {\n    valid: false,\n    error: \"Low confidence without human review flag\",\n    parsed: output,\n    attempt,\n    max_attempt\n  };\n}\n\n// 7c. Empty answer must trigger review\nif (\n  output.final_answer.trim().length === 0 &&\n  output.needs_human_review === false\n) {\n  return {\n    valid: false,\n    error: \"Empty final_answer without human review flag\",\n    parsed: output,\n    attempt,\n    max_attempt\n  };\n}\n\n// 7d. Explicit human review is a controlled failure\nif (output.needs_human_review === true) {\n  return {\n    valid: false,\n    error: \"Model explicitly requested human review\",\n    parsed: output,\n    attempt,\n    max_attempt\n  };\n}\n\n// 8. Success (ONLY acceptable completion state)\nreturn {\n  valid: true,\n  parsed: output,\n  attempt,\n  max_attempt\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        528
+      ],
+      "id": "f10e8180-034a-4558-8ae2-5e168c8e78f1",
+      "name": "JSON validate"
+    },
+    {
+      "parameters": {
+        "tableId": "llm_runs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "run_uuid",
+              "fieldValue": "={{ $('When Executed by Another Workflow').first().json.run_uuid }}"
+            },
+            {
+              "fieldId": "created_at",
+              "fieldValue": "={{ $now }}"
+            },
+            {
+              "fieldId": "model",
+              "fieldValue": "={{ $('Run context').first().json.model }}"
+            },
+            {
+              "fieldId": "valid_json",
+              "fieldValue": "={{ $('JSON validate').item.json.valid }}"
+            },
+            {
+              "fieldId": "was_repaired",
+              "fieldValue": "={{ $('Successful Repair').item.json.was_repaired }}"
+            },
+            {
+              "fieldId": "confidence",
+              "fieldValue": "={{ $json.confidence }}"
+            },
+            {
+              "fieldId": "needs_review",
+              "fieldValue": "={{ $('Successful Repair').item.json.needs_human_review }}"
+            },
+            {
+              "fieldId": "failure_reason",
+              "fieldValue": "={{ $json.failure_reason }}"
+            },
+            {
+              "fieldId": "latency_ms",
+              "fieldValue": "=  {{ Date.now() - $json.start_time_ms }}"
+            },
+            {
+              "fieldId": "run_uuid",
+              "fieldValue": "={{ $('When Executed by Another Workflow').first().json.run_uuid }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1632,
+        560
+      ],
+      "id": "b6df7b40-15f5-441a-96ea-4d2063b58252",
+      "name": "Place data in DB"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0933223e-f0f8-4782-ac60-6edb389a010d",
+              "name": "valid",
+              "value": "={{ $json.valid }}",
+              "type": "boolean"
+            },
+            {
+              "id": "6c40d1a7-fcae-4743-9cce-4c4d6732d984",
+              "name": "error_message",
+              "value": "={{ $json.error_message }}",
+              "type": "string"
+            },
+            {
+              "id": "abbfb839-0059-4de7-8d12-a02515c4f5c9",
+              "name": "was_repaired",
+              "value": true,
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        736,
+        432
+      ],
+      "id": "6212c99f-60ff-486d-8e18-9992a50ace51",
+      "name": "Set values"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "87d5d59a-c385-4308-ab0d-6ce1b6d19e1e",
+              "name": "run_id",
+              "value": "={{ $('When Executed by Another Workflow').item.json.run_id }}",
+              "type": "string"
+            },
+            {
+              "id": "610350b8-f0eb-49e8-bd61-ab86ae8c5f39",
+              "name": "timestamp",
+              "value": "={{  $now }}",
+              "type": "string"
+            },
+            {
+              "id": "2f121f1f-0420-4af3-a9d6-f08c649b82ff",
+              "name": "model",
+              "value": "={{ $('When Executed by Another Workflow').item.json.model }}",
+              "type": "string"
+            },
+            {
+              "id": "4f6b2d6e-d8c1-4b5d-b0e9-9fc8c070e35b",
+              "name": "parsed.final_answer",
+              "value": "={{ $json.parsed.final_answer }}",
+              "type": "string"
+            },
+            {
+              "id": "d07b5b86-3ac7-49e4-8799-46478e57bb98",
+              "name": "parsed.confidence",
+              "value": "={{ $json.parsed.confidence }}",
+              "type": "number"
+            },
+            {
+              "id": "0e142198-578b-48d8-81e6-ebf2ab400cd7",
+              "name": "parsed.needs_human_review",
+              "value": "={{ $json.parsed.needs_human_review }}",
+              "type": "boolean"
+            },
+            {
+              "id": "f0d3b72a-a985-45ae-b440-8bf553572574",
+              "name": "parsed.failure_reason",
+              "value": "={{ $json.parsed.failure_reason }}",
+              "type": "string"
+            },
+            {
+              "id": "fd86e7f5-b5ca-42ce-89af-b0c7988ff7d5",
+              "name": "input_hash",
+              "value": "={{ $('When Executed by Another Workflow').item.json.input_hash }}",
+              "type": "string"
+            },
+            {
+              "id": "f82b4e99-840b-4d26-9b53-8a0511c3954f",
+              "name": "attempt",
+              "value": "={{ $('JSON validate').item.json.attempt + 1}}",
+              "type": "string"
+            },
+            {
+              "id": "3a719dde-59b7-41df-9994-dc53cd636bce",
+              "name": "was_repaired",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "50c6278c-6337-429c-9ea1-8e49d38a7b5b",
+              "name": "state",
+              "value": "\"repair\"",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -64,
+        432
+      ],
+      "id": "f3436232-c64d-4b1d-8240-172879bd505c",
+      "name": "Prepare repair prompt"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "dc80fe78-6518-4ea6-8bdf-128ec808fa96",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        960,
+        560
+      ],
+      "id": "941c6c66-ba59-4c09-b472-78369ccfcae1",
+      "name": "IF : Repair successful"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={\n  \"Message\": \"Status Repaired. Success!\",\n  \"final_answer\": \"{{ $('JSON validate').first().json.parsed.final_answer }}\",\n  \"confidence\": {{ $('JSON validate').first().json.parsed.confidence }},\n  \"decision\": \"respond\",\n  \"needs_human_review\": {{ $('JSON validate').first().json.parsed.needs_human_review }},\n  \"failure_reason\": {{ $('JSON validate').first().json.parsed.failure_reason }},\n  \"debug_notes\": \"Output repaired and validated successfully\",\n  \"was_repaired\" : true,\n  \"valid_answer\" : {{ $('JSON validate').first().json.valid }},\n}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1184,
+        464
+      ],
+      "id": "bc6cd0f2-bae1-4358-a9d4-10c9644d9ee5",
+      "name": "Successful Repair"
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  final_answer: \"Unable to generate a reliable response automatically.\",\n  confidence: 0,\n  actions: [],\n  needs_human_review: true,\n  failure_reason: \"Schema validation failed after repair\",\n  valid: $input.first().json.valid,\n  error_message: $input.first().json.error_message,\n  was_repaired: $input.first().json.was_repaired\n};\n\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        656
+      ],
+      "id": "1e8076c8-1c70-4aea-ac63-9d349004a96c",
+      "name": "Fallback response"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "035eaec0-aed0-40eb-a537-3376458682e0",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "0c789445-8e35-4b95-b766-796e2d21523a",
+              "leftValue": "={{ $json.attempt }}",
+              "rightValue": "={{ $json.max_attempt }}",
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -272,
+        496
+      ],
+      "id": "0122cb13-c914-4a96-9fd0-421875390ecb",
+      "name": "IF : requires repair"
+    },
+    {
+      "parameters": {
+        "content": "## Fallback Response",
+        "height": 816,
+        "width": 976
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        0,
+        0
+      ],
+      "typeVersion": 1,
+      "id": "8bd5467b-eb81-46ac-9436-098fa2048373",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "## Repair\n",
+        "height": 720,
+        "width": 1232,
+        "color": 2
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1088,
+        80
+      ],
+      "typeVersion": 1,
+      "id": "b19df817-22ed-495b-ad06-5b4d69442dbc",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1728,
+        560
+      ],
+      "id": "15ae25f2-d720-433f-a845-8c502ba06fda",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Normalize Executor Output — SINGLE TERMINAL CONTRACT\n// This node must NEVER re-evaluate correctness.\n// It only standardizes final output shape AND DB-safe types.\n\nconst item = $json;\n\n// -----------------------------\n// Helpers\n// -----------------------------\nfunction normalizeBigInt(value) {\n  if (value === null || value === undefined) return null;\n  if (typeof value === \"number\" && Number.isFinite(value)) return value;\n  if (typeof value === \"string\" && value.trim() === \"\") return null;\n\n  const parsed = Number(value);\n  return Number.isFinite(parsed) ? parsed : null;\n}\n\n// -----------------------------\n// Core contract fields\n// -----------------------------\nconst final_answer =\n  item.final_answer ??\n  item.parsed?.final_answer ??\n  null;\n\nconst confidence =\n  typeof item.confidence === \"number\"\n    ? item.confidence\n    : typeof item.parsed?.confidence === \"number\"\n    ? item.parsed.confidence\n    : 0;\n\nconst needs_human_review =\n  typeof item.needs_human_review === \"boolean\"\n    ? item.needs_human_review\n    : typeof item.parsed?.needs_human_review === \"boolean\"\n    ? item.parsed.needs_human_review\n    : true;\n\nconst failure_reason =\n  item.failure_reason ??\n  item.parsed?.failure_reason ??\n  null;\n\n// -----------------------------\n// Deterministic decision mapping\n// -----------------------------\nlet decision;\nif (!needs_human_review && final_answer) {\n  decision = \"respond\";\n} else if (needs_human_review && !final_answer) {\n  decision = \"defer\";\n} else {\n  decision = \"reject\";\n}\n\n// -----------------------------\n// Operator-only debug notes\n// -----------------------------\nconst debug_notes =\n  decision === \"respond\"\n    ? item.was_repaired\n      ? \"Response generated after repair\"\n      : \"Response generated on first attempt\"\n    : \"Fallback response used\";\n\n// -----------------------------\n// FINAL OUTPUT (DB-SAFE)\n// -----------------------------\nreturn {\n  json: {\n    // Execution contract\n    final_answer,\n    confidence,\n    decision,\n    needs_human_review,\n    failure_reason,\n    debug_notes,\n\n    // ---- DB-required fields ----\n    run_id: String(item.run_id),           // TEXT NOT NULL\n    run_uuid: item.run_uuid,               // UUID NOT NULL\n    model: item.model ?? null,\n    input_hash: item.input_hash ?? null,\n\n    // ---- BIGINT-safe fields ----\n    start_time_ms: normalizeBigInt(item.start_time_ms),\n    latency_ms: normalizeBigInt(item.latency_ms),\n\n    // ---- Optional metadata ----\n    valid_json: item.valid_json ?? null,\n    repaired: item.was_repaired ?? null,\n    user_input: item.user_input ?? null\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1408,
+        560
+      ],
+      "id": "6c20f56c-e6ef-49c6-9ad9-6321529a5ced",
+      "name": "Normalize output values"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "47a6f681-5757-42b8-9c78-a341f9626bdb",
+              "name": "attempt",
+              "value": "1",
+              "type": "string"
+            },
+            {
+              "id": "a1fca528-96c3-4018-8d41-89c1380fe877",
+              "name": "max_attempt",
+              "value": "2",
+              "type": "string"
+            },
+            {
+              "id": "6aa50c2d-52fa-4fce-87e5-f862376678f2",
+              "name": "state",
+              "value": "\"primary\"",
+              "type": "string"
+            },
+            {
+              "id": "39bba6de-cd47-4baa-87bd-b81b9eafe4d3",
+              "name": "id",
+              "value": "={{ $json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "1d0874a2-4285-4ca4-b683-f4fcb40699be",
+              "name": "run_id",
+              "value": "={{ $json.run_id }}",
+              "type": "string"
+            },
+            {
+              "id": "c69ee3dd-afb3-492d-afa8-d395b6647ad1",
+              "name": "created_at",
+              "value": "={{ $json.created_at }}",
+              "type": "string"
+            },
+            {
+              "id": "e50a5ff8-a5aa-4889-9c8f-dd4e99fa52f4",
+              "name": "model",
+              "value": "={{ $json.model }}",
+              "type": "string"
+            },
+            {
+              "id": "007fefff-2b57-42c8-8abd-5e0b2fe92c66",
+              "name": "input_hash",
+              "value": "={{ $json.input_hash }}",
+              "type": "string"
+            },
+            {
+              "id": "79dff89d-88ad-4d2b-a646-892fb710b636",
+              "name": "run_uuid",
+              "value": "={{ $json.run_uuid }}",
+              "type": "string"
+            },
+            {
+              "id": "8eda4a75-96c2-4ab3-887d-370df7cf53e3",
+              "name": "start_time_ms",
+              "value": "={{ $json.start_time_ms }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1504,
+        560
+      ],
+      "id": "ce9ba997-1cd8-449f-8fad-536826a82bc5",
+      "name": "Run context"
+    },
+    {
+      "parameters": {
+        "jsCode": "let output;\n\n// 1. Parse JSON strictly\ntry {\n  output = typeof $json.output === \"string\"\n    ? JSON.parse($json.output)\n    : $json.output;\n} catch (e) {\n  return {\n    valid: false,\n    error: \"Invalid JSON: parse failure\"\n  };\n}\n\n// 2. Enforce object type\nif (typeof output !== \"object\" || Array.isArray(output) || output === null) {\n  return {\n    valid: false,\n    error: \"Output is not a JSON object\"\n  };\n}\n\n// 3. Required schema keys\nconst requiredKeys = [\n  \"final_answer\",\n  \"confidence\",\n  \"actions\",\n  \"needs_human_review\",\n  \"failure_reason\"\n];\n\nfor (const key of requiredKeys) {\n  if (!(key in output)) {\n    return {\n      valid: false,\n      error: `Missing key: ${key}`\n    };\n  }\n}\n\n// 4. Type enforcement\nif (typeof output.final_answer !== \"string\") {\n  return { valid: false, error: \"final_answer must be a string\" };\n}\n\nif (\n  typeof output.confidence !== \"number\" ||\n  output.confidence < 0 ||\n  output.confidence > 1\n) {\n  return {\n    valid: false,\n    error: \"confidence must be a number between 0 and 1\"\n  };\n}\n\nif (!Array.isArray(output.actions)) {\n  return {\n    valid: false,\n    error: \"actions must be an array\"\n  };\n}\n\nif (typeof output.needs_human_review !== \"boolean\") {\n  return {\n    valid: false,\n    error: \"needs_human_review must be boolean\"\n  };\n}\n\nif (\n  output.failure_reason !== null &&\n  typeof output.failure_reason !== \"string\"\n) {\n  return {\n    valid: false,\n    error: \"failure_reason must be null or string\"\n  };\n}\n\n// 5. Reject unexpected keys (schema lock)\nconst allowedKeys = new Set(requiredKeys);\nfor (const key of Object.keys(output)) {\n  if (!allowedKeys.has(key)) {\n    return {\n      valid: false,\n      error: `Unexpected key: ${key}`\n    };\n  }\n}\n\n// 6. Semantic coherence rules (PRODUCTION)\n\n// 6a. Human review requires an explicit reason\nif (output.needs_human_review === true && !output.failure_reason) {\n  return {\n    valid: false,\n    error: \"Human review requested without failure_reason\",\n    parsed: output\n  };\n}\n\n// 6b. Low confidence cannot pass silently\nif (output.needs_human_review === false && output.confidence < 0.3) {\n  return {\n    valid: false,\n    error: \"Low confidence without human review flag\",\n    parsed: output\n  };\n}\n\n// 6c. Empty answer must trigger review\nif (\n  output.final_answer.trim().length === 0 &&\n  output.needs_human_review === false\n) {\n  return {\n    valid: false,\n    error: \"Empty final_answer without human review flag\",\n    parsed: output\n  };\n}\n\n// 6d. Explicit human review is a controlled failure\nif (output.needs_human_review === true) {\n  return {\n    valid: false,\n    error: \"Model explicitly requested human review\",\n    parsed: output\n  };\n}\n\n// 7. Success (ONLY acceptable completion state)\nreturn {\n  valid: true,\n  parsed: output\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        512,
+        432
+      ],
+      "id": "e8678e0c-971e-4253-978f-ecfbbe0ce44c",
+      "name": "JSON validate1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "611708b3-e6eb-4ee6-bb00-9e447227a6d5",
+              "leftValue": "={{ $json.parsed.final_answer.length }}",
+              "rightValue": 40,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            },
+            {
+              "id": "b0ae1385-923b-4faa-a1b6-3ca43e23a5a7",
+              "leftValue": "={{ $json.parsed.confidence }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            },
+            {
+              "id": "dd4fc9f1-3f63-4ec3-9ce0-fc43b5da2d55",
+              "leftValue": "={{ $json.parsed.confidence }}",
+              "rightValue": 1,
+              "operator": {
+                "type": "number",
+                "operation": "lte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -512,
+        560
+      ],
+      "id": "31619827-355b-4761-b05a-bd57b925103b",
+      "name": "If: Semantic valid"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return {\n  json: {\n    ...$json,\n    llm_input:\n      typeof $json.user_input === \"string\"\n        ? $json.user_input\n        : JSON.stringify($json.user_input, null, 2),\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1296,
+        560
+      ],
+      "id": "822b097d-7252-4b81-b1b7-76e88ff7531a",
+      "name": "LLM setup -code"
+    }
+  ],
+  "connections": {
+    "OpenAI Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "LLM Call Primary",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model3": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Repair LLM",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Call Primary": {
+      "main": [
+        [
+          {
+            "node": "JSON validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Repair LLM": {
+      "main": [
+        [
+          {
+            "node": "JSON validate1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "JSON validate": {
+      "main": [
+        [
+          {
+            "node": "If: Semantic valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set values": {
+      "main": [
+        [
+          {
+            "node": "IF : Repair successful",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare repair prompt": {
+      "main": [
+        [
+          {
+            "node": "Repair LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF : Repair successful": {
+      "main": [
+        [
+          {
+            "node": "Successful Repair",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fallback response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF : requires repair": {
+      "main": [
+        [
+          {
+            "node": "Prepare repair prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF : Repair successful",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fallback response": {
+      "main": [
+        [
+          {
+            "node": "Normalize output values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Successful Repair": {
+      "main": [
+        [
+          {
+            "node": "Normalize output values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Run context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize output values": {
+      "main": [
+        [
+          {
+            "node": "Place data in DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run context": {
+      "main": [
+        [
+          {
+            "node": "LLM setup -code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "JSON validate1": {
+      "main": [
+        [
+          {
+            "node": "Set values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If: Semantic valid": {
+      "main": [
+        [
+          {
+            "node": "IF : requires repair",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM setup -code": {
+      "main": [
+        [
+          {
+            "node": "LLM Call Primary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {
+    "When Executed by Another Workflow": [
+      {
+        "json": {
+          "id": "0ee265eb-a45a-42b6-bc85-b4e875fd0fc5",
+          "run_id": "6106",
+          "created_at": "2026-01-16T00:41:03.181558+00:00",
+          "model": "gpt-4.1-mini",
+          "input_hash": "39a4752c8046d8333387629bfa4eaddf2b6761f774b85301102ed2f095daa2de",
+          "valid_json": null,
+          "repaired": null,
+          "confidence": null,
+          "needs_review": null,
+          "failure_reason": null,
+          "latency_ms": null,
+          "run_uuid": "1dcfe897-b183-4be3-ba0b-957e15d4eeb4",
+          "start_time_ms": 1768524063012,
+          "user_input": "Test question: What is deterministic AI execution?"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  }
+}

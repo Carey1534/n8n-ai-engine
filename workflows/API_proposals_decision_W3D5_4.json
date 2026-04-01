@@ -1,0 +1,399 @@
+{
+  "name": "API_proposals_decision_W3D5_4",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const proposal_id = $json.params?.proposal_id;\nconst body = $json.body || {};\n\nconst decision = String(body.decision || \"\").toUpperCase();\nconst reviewer = String(body.reviewer || \"\").trim();\nconst notes = body.notes ? String(body.notes) : null;\nconst expected_ruleset_version = Number(body.expected_ruleset_version);\n\nif (!proposal_id) return [{ statusCode: 400, body: { error: \"MISSING_PROPOSAL_ID\" } }];\nif (![\"APPROVE\", \"REJECT\"].includes(decision)) return [{ statusCode: 400, body: { error: \"INVALID_DECISION\" } }];\nif (!reviewer) return [{ statusCode: 400, body: { error: \"MISSING_REVIEWER\" } }];\nif (!Number.isInteger(expected_ruleset_version)) return [{ statusCode: 400, body: { error: \"INVALID_EXPECTED_RULESET_VERSION\" } }];\n\nreturn [{ proposal_id, decision, reviewer, notes, expected_ruleset_version }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1344,
+        96
+      ],
+      "id": "8b8a9bc5-e63f-45ad-a662-2bc3aac94898",
+      "name": "Validate proposals"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  id,\n  rule_set_name,\n  base_version,\n  proposal_type,\n  proposed_rules_json,\n  rationale,\n  evidence,\n  expected_impact,\n  status,\n  reviewer,\n  review_reason,\n  created_at,\n  reviewed_at,\n  applied_at\nfrom public.w3_ai_rule_proposals\nwhere id = '{{ $('API proposal decision').item.json.body.proposal_id }}'\nlimit 1;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -1120,
+        96
+      ],
+      "id": "87a2db83-c56c-4f2c-837f-4b46f3ded265",
+      "name": "Get proposal SQL query",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nif (!rows.length) return [{ notFound: true }];\nreturn [{ proposal: rows[0] }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -896,
+        96
+      ],
+      "id": "60a1b43f-c2ab-47f1-9b18-f015875d7e8d",
+      "name": "Normalizer Code"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { proposal } = $json;\n\nif (proposal.status !== \"PENDING\") {\n  return [{ statusCode: 409, body: { error: \"ALREADY_DECIDED\", status: proposal.status } }];\n}\n\nif (proposal.target_ruleset_version !== $json.expected_ruleset_version) {\n  return [{\n    statusCode: 409,\n    body: {\n      error: \"VERSION_MISMATCH\",\n      proposal_target: proposal.target_ruleset_version,\n      expected: $json.expected_ruleset_version\n    }\n  }];\n}\n\nreturn [{ ok: true, proposal }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        96
+      ],
+      "id": "dd6a9e62-3c13-48d2-bed7-7250fa58f786",
+      "name": "Guard Code"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "30c7c79a-90f0-4db0-8b17-2c0d465d18f4",
+              "leftValue": "",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -672,
+        96
+      ],
+      "id": "70275ff0-2f5d-47df-a35f-598dd2fe1d3b",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "bafc588a-dc8c-4102-aebf-ca10a6b4d630",
+              "leftValue": "decision",
+              "rightValue": "reject",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -224,
+        96
+      ],
+      "id": "670a3608-6ccd-4ced-85a7-b9c9f87f5d3d",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update proposals\nset status = 'REJECTED'\nwhere proposal_id = {{$json.proposal.proposal_id}};\n\ninsert into governance_events (proposal_id, action, reviewer, notes, prev_status, new_status, prev_ruleset_version)\nvalues (\n  {{$json.proposal.proposal_id}},\n  'REJECT',\n  {{$json.reviewer}},\n  {{$json.notes}},\n  'PENDING',\n  'REJECTED',\n  {{$json.proposal.target_ruleset_version}}\n);\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        0
+      ],
+      "id": "def11c4b-f24c-4234-999a-a71737bd4950",
+      "name": "Reject path"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT version, rules_json, status\nFROM w3_router_rulesets  \nWHERE status = 'ACTIVE'\nORDER BY version DESC\nLIMIT 1;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        192
+      ],
+      "id": "6019988e-0610-4c1e-b2cd-dc9692540f20",
+      "name": "Fetch active ruleset"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nif (!rows.length) return [{ statusCode: 500, body: { error: \"NO_ACTIVE_RULESET\" } }];\nreturn [{ active: rows[0] }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        192
+      ],
+      "id": "c1b5e5a5-ff35-492d-a5f5-ba5dca4c19ba",
+      "name": "Normalize ruleset values"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Debug: See what we actually have\nconst inputData = $input.first().json;\n\nconsole.log('INPUT KEYS:', Object.keys(inputData));\nconsole.log('INPUT DATA:', JSON.stringify(inputData, null, 2));\n\n// Try to find the proposal in various possible locations\nlet proposal = inputData.proposal || \n               inputData.body?.proposal ||\n               inputData;\n\nlet active = inputData.active ||\n             inputData.ruleset ||\n             inputData.body?.active;\n\n// If we still don't have a proposal, try looking at previous nodes\nif (!proposal || !proposal.proposed_rules_json) {\n  // Try to get from \"Get proposal SQL query\" node\n  try {\n    const sqlResult = $('Get proposal SQL query').first().json;\n    proposal = sqlResult;\n  } catch (e) {\n    console.log('Could not get from SQL node:', e.message);\n  }\n}\n\n// Try to get active ruleset from \"Fetch active ruleset\" node\nif (!active || !active.rules_json) {\n  try {\n    const activeResult = $('Fetch active ruleset').first().json;\n    active = activeResult;\n  } catch (e) {\n    console.log('Could not get active ruleset:', e.message);\n  }\n}\n\nconsole.log('PROPOSAL:', proposal ? 'found' : 'NOT FOUND');\nconsole.log('ACTIVE:', active ? 'found' : 'NOT FOUND');\n\n// Validate we have what we need\nif (!proposal) {\n  return [{\n    json: {\n      error: true,\n      statusCode: 500,\n      message: 'Proposal data not found in input',\n      debug: {\n        input_keys: Object.keys(inputData),\n        tried: ['inputData.proposal', 'inputData.body.proposal', 'Get proposal SQL query node']\n      }\n    }\n  }];\n}\n\n// Get the proposed rules\nconst proposedRulesJson = proposal.proposed_rules_json;\nconst tests = proposal.evidence?.tests || [];\n\n// Validation\nif (!Array.isArray(tests) || tests.length === 0) {\n  return [{\n    json: {\n      statusCode: 422,\n      body: { error: \"MISSING_TESTS\", message: \"Proposal has no tests defined\" }\n    }\n  }];\n}\n\nif (!proposedRulesJson || !proposedRulesJson.rules) {\n  return [{\n    json: {\n      statusCode: 422,\n      body: { error: \"MISSING_RULES\", message: \"Proposal has no rules defined\" }\n    }\n  }];\n}\n\n// Simple rule matcher function\nfunction matchMessage(message, rules) {\n  const text = message.toLowerCase();\n  let routeScores = {};\n  \n  for (const rule of rules) {\n    let matched = false;\n    \n    if (rule.match_type === 'keyword') {\n      matched = text.includes(rule.pattern.toLowerCase());\n    } else if (rule.match_type === 'regex') {\n      const regex = new RegExp(rule.pattern, 'i');\n      matched = regex.test(text);\n    }\n    \n    if (matched) {\n      routeScores[rule.route] = (routeScores[rule.route] || 0) + (rule.weight || 1);\n    }\n  }\n  \n  // Find top route\n  let topRoute = 'OTHER';\n  let topScore = 0;\n  for (const [route, score] of Object.entries(routeScores)) {\n    if (score > topScore) {\n      topScore = score;\n      topRoute = route;\n    }\n  }\n  \n  return topRoute;\n}\n\n// Run tests\nconst failures = [];\nconst results = [];\n\nfor (const test of tests) {\n  const input = String(test.input || \"\");\n  const expected = String(test.expected_route || test.expected_intent || \"\");\n  const actual = matchMessage(input, proposedRulesJson.rules);\n  \n  const passed = actual === expected;\n  \n  results.push({\n    input: input,\n    expected: expected,\n    actual: actual,\n    passed: passed\n  });\n  \n  if (!passed) {\n    failures.push({\n      input: input,\n      expected: expected,\n      actual: actual\n    });\n  }\n}\n\n// Return results\nif (failures.length > 0) {\n  return [{\n    json: {\n      tests_passed: false,\n      statusCode: 422,\n      body: {\n        error: \"TESTS_FAILED\",\n        message: `${failures.length} of ${tests.length} tests failed`,\n        failures: failures,\n        all_results: results\n      }\n    }\n  }];\n}\n\n// All tests passed!\nreturn [{\n  json: {\n    tests_passed: true,\n    test_count: tests.length,\n    proposed_rules: proposedRulesJson,\n    all_results: results\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        192
+      ],
+      "id": "bb61e1de-e297-4532-b6c5-293cf69eabcd",
+      "name": "Run proposal tests"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        896,
+        192
+      ],
+      "id": "bcc42a80-100e-4493-be13-ede78901578c",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "374a0fe0-5513-4eda-a81f-68b18f619aee",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1568,
+        96
+      ],
+      "id": "deb6058b-fb16-4b9f-800f-b1d47ff30cf8",
+      "name": "API proposal decision",
+      "webhookId": "374a0fe0-5513-4eda-a81f-68b18f619aee"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "w3_ai_rule_proposals",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Normalizer Code').item.json.proposal.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "REJECTED"
+            },
+            {
+              "fieldId": "reviewer",
+              "fieldValue": "={{ $('Guard Code').item.json.proposal.reviewer }}"
+            },
+            {
+              "fieldId": "review_reason",
+              "fieldValue": "={{ $('Guard Code').item.json.proposal.review_reason }}"
+            },
+            {
+              "fieldId": "reviewed_at",
+              "fieldValue": "={{ $now.toISO() }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        672,
+        192
+      ],
+      "id": "2a5ba3aa-c063-457b-af80-822dd21b2340",
+      "name": "Update w3_ai_rule_proposals"
+    }
+  ],
+  "connections": {
+    "Validate proposals": {
+      "main": [
+        [
+          {
+            "node": "Get proposal SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get proposal SQL query": {
+      "main": [
+        [
+          {
+            "node": "Normalizer Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizer Code": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard Code": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Guard Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Reject path",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch active ruleset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch active ruleset": {
+      "main": [
+        [
+          {
+            "node": "Normalize ruleset values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize ruleset values": {
+      "main": [
+        [
+          {
+            "node": "Run proposal tests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run proposal tests": {
+      "main": [
+        [
+          {
+            "node": "Update w3_ai_rule_proposals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API proposal decision": {
+      "main": [
+        [
+          {
+            "node": "Validate proposals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update w3_ai_rule_proposals": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {}
+}

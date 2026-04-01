@@ -1,0 +1,96 @@
+{
+  "name": "pgvector ingestion",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "1ac5e11c-0b3b-4333-9403-6b2064b14236",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e8729f47-df2b-4a49-926d-46a7059acd2c",
+              "name": "text",
+              "value": "RAG systems separate retrieval from generation.\nIf retrieval confidence is low, the system must not generate an answer.\nRetrieval confidence below 0.55 requires human review.\n",
+              "type": "string"
+            },
+            {
+              "id": "15e76afe-cea2-4034-a1b3-97cd960805d1",
+              "name": "metadata",
+              "value": "{\n  \"source\": \"learning_plan\",\n  \"week\": \"week_2\",\n  \"topic\": \"rag_retrieval\"\n}\n",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        208,
+        0
+      ],
+      "id": "5bd266b6-7ac6-4a4a-9d4d-a3fe8084d161",
+      "name": "pgvector values"
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "tableName": {
+          "__rl": true,
+          "value": "ai_sys_kb_chunks",
+          "mode": "list",
+          "cachedResultName": "ai_sys_kb_chunks"
+        },
+        "embeddingBatchSize": 50,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.3,
+      "position": [
+        416,
+        0
+      ],
+      "id": "e467f367-3c9c-492a-a0fc-7f0c45b0deb2",
+      "name": "Supabase Vector Store"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "pgvector values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "pgvector values": {
+      "main": [
+        [
+          {
+            "node": "Supabase Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {}
+}

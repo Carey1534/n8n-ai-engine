@@ -1,0 +1,893 @@
+{
+  "name": "ML_Policy_Gating_W4D2",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -4688,
+        176
+      ],
+      "id": "78062ff9-e454-485e-929a-36e0e0723959",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code node\nconst run_id = $json.run_id;\n\nif (!run_id || typeof run_id !== 'string') {\n  throw new Error('Missing run_id');\n}\n\n// Basic UUID check (good enough for day 1)\nconst uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;\nif (!uuidRe.test(run_id)) {\n  throw new Error(`Invalid run_id UUID: ${run_id}`);\n}\n\nreturn [{ json: { run_id } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4240,
+        176
+      ],
+      "id": "21f3320e-90c6-4fff-af0e-7dd6fcea62ef",
+      "name": "Validate run_id"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  id,\n  name,\n  version,\n  status,\n  model_type,\n  weights_json,\n  feature_schema,\n  threshold\nfrom w4_ai_ml_models\nwhere name = 'review_risk'\n  and version = 1\nlimit 1;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -3792,
+        176
+      ],
+      "id": "36b89ef5-0000-4ad3-bd33-f2da2d335f2a",
+      "name": "Get review_risk model"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  id as run_id,\n  confidence\nfrom ai_runs\nwhere id = '{{ $('Validate run_id').item.json.run_id }}'\nlimit 1;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -3568,
+        176
+      ],
+      "id": "746733b5-e5e3-4c97-bf2b-77b759d3b148",
+      "name": "Fetch run data",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pull model row\nconst modelItem = $items(\"Get review_risk model\", 0)[0]?.json;\nif (!modelItem) throw new Error(\"Model row missing\");\nconst weights_json = modelItem.weights_json;\nconst feature_schema = modelItem.feature_schema;\nconst threshold = Number(modelItem.threshold);\n\n// Pull run row\nconst runItem = $items(\"Fetch run data\", 0)[0]?.json;\nif (!runItem) throw new Error(\"Run row missing\");\n\n// Extract raw features\nlet confidence = runItem.confidence;\nlet repair_count = runItem.repair_count;\n\n// If repair_count not present, use optional event count node\nif (repair_count === undefined || repair_count === null) {\n  const evItems = $items(\"Count repair events\", 0);\n  repair_count = evItems?.length ? evItems.length : 0;\n}\n\n// Imputation rules from feature_schema (day 1: only confidence -> 0)\nif (confidence === null || confidence === undefined || Number.isNaN(Number(confidence))) {\n  confidence = 0;\n}\n\n// Normalize types\nconfidence = Number(confidence);\nrepair_count = Number(repair_count);\n\n// Guardrails\nif (!Number.isFinite(confidence)) confidence = 0;\nif (!Number.isFinite(repair_count)) repair_count = 0;\n\n// Build features object\nconst features = { confidence, repair_count };\n\n// Calculate feature quality (Day 2 augmentation)\nconst total = Object.keys(features).length;\nconst missing = Object.entries(features)\n  .filter(([_, v]) => v === null || v === undefined || v === 'IMPUTED')\n  .map(([k]) => k);\nconst missing_ratio = total === 0 ? 1 : missing.length / total;\nconst feature_quality_score = Number((1 - missing_ratio).toFixed(3));\n\n// Single return with everything\nreturn [{\n  json: {\n    run_id: runItem.run_id,\n    model_name: modelItem.name,\n    model_version: modelItem.version,\n    threshold,\n    weights_json,\n    feature_schema,\n    features,\n    feature_quality_score,\n    missing_features: missing\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3120,
+        176
+      ],
+      "id": "9b54a290-f846-40db-b28b-bd26823ce354",
+      "name": "Build features"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { weights_json, features } = $json;\n\n// weights_json format:\n// { intercept: <number>, weights: { confidence: <number>, repair_count: <number> } }\n\nconst intercept = Number(weights_json.intercept ?? 0);\nconst weights = weights_json.weights ?? {};\n\nfunction sigmoid(z) {\n  // Avoid overflow\n  if (z < -50) return 0;\n  if (z > 50) return 1;\n  return 1 / (1 + Math.exp(-z));\n}\n\nlet z = intercept;\n\n// Apply weights for known features\nfor (const [k, x] of Object.entries(features)) {\n  const w = Number(weights[k] ?? 0);\n  z += w * Number(x);\n}\n\nconst p_review = sigmoid(z);\n\n// Logging-only decision (do not route)\nconst decision = \"LOG_ONLY\";\n\nreturn [{\n  json: {\n    ...$json,\n    z,\n    p_review,\n    decision\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2896,
+        176
+      ],
+      "id": "4ae62978-fe55-400c-af9f-fd133d966b14",
+      "name": "Compute p_review"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into w4_ai_run_ml_scores (\n  run_id,\n  model_name,\n  model_version,\n  p_review,\n  threshold,\n  decision,\n  features_json\n) values (\n  '{{ $json.run_id }}',\n  '{{ $json.model_name }}',\n  {{ $json.model_version }},\n  {{ $json.p_review }},\n  {{ $json.threshold }},\n  'LOG_ONLY',\n  '{{ JSON.stringify($json.features) }}'::jsonb\n);\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -2672,
+        176
+      ],
+      "id": "1a9772ea-3a9b-41ce-9a7f-bfcc536724ce",
+      "name": "Insert ML score"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into w4_ai_sys_run_events (\n  run_id,\n  step_name,\n  payload_preview\n) values (\n  '{{ $('Compute p_review').item.json.run_id }}',\n  'ML_SCORE_REVIEW_RISK',\n  jsonb_build_object(\n    'model', '{{ $('Compute p_review').item.json.model_name }}',\n    'version', {{ $('Compute p_review').item.json.model_version }},\n    'p_review', {{ $('Compute p_review').item.json.p_review }},\n    'features', '{{ JSON.stringify($('Compute p_review').item.json.features) }}'::jsonb\n  )\n);\n\n\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -2448,
+        176
+      ],
+      "id": "cde25400-97be-40e4-b930-7d3474301326",
+      "name": "Log ML Event"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c0e9aac4-abcb-4f69-8dbf-7fb24f4636b0",
+              "name": "run_id",
+              "value": "e2709df1-3921-4e6d-9dd6-6a2bda5ef44a",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -4464,
+        176
+      ],
+      "id": "735bdd6a-fc78-4574-8db5-dd0597d2a3f4",
+      "name": "Test run_id"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  count(*)::int as repair_count\nfrom w4_ai_sys_run_events\nwhere run_id = '{{ $json.run_id }}'\n  and step_name = 'LLM_REPAIR';\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -3344,
+        176
+      ],
+      "id": "f3f0ee26-bbe5-46ff-a1d8-696b386745c8",
+      "name": "Count repair events"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ai_sys_runs (\n  run_id,\n  workflow_name,\n  created_at,\n  status\n) VALUES (\n  '{{ $('Test run_id').item.json.run_id }}',\n  'ReviewRiskScore_LogOnly_W4D1',\n  NOW(),\n  'running'\n)\nON CONFLICT (run_id) DO NOTHING\nRETURNING *;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -4016,
+        176
+      ],
+      "id": "3b3871de-9958-4e62-880b-8f96b9ac9375",
+      "name": "Create run record"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM w4_ai_ml_policy_rules\nWHERE is_active = true\nORDER BY created_at DESC;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -2224,
+        176
+      ],
+      "id": "7e4fb2db-8b78-4750-97db-4d5e50942270",
+      "name": "Fetch ML policy rules"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get inputs from previous nodes\nconst runData = $('Fetch run data').item.json;\nconst features = $('Build features').item.json;\nconst policyRules = $('Fetch ML policy rules').all();\n\nconst route_key = runData.route_key;\nconst channel = runData.channel || null;\nconst intent_key = runData.intent_key || null;\nconst feature_quality_score = features.feature_quality_score;\n\n// Check each rule\nfor (const rule of policyRules) {\n  const ruleJson = rule.json;\n  \n  // Check if rule matches\n  const routeMatch = !ruleJson.route_key || ruleJson.route_key === route_key;\n  const channelMatch = !ruleJson.channel || ruleJson.channel === channel;\n  const intentMatch = !ruleJson.intent_key || ruleJson.intent_key === intent_key;\n  \n  // FIXED: Quality rule means \"block if quality is BELOW threshold\"\n  const qualityBelowThreshold = ruleJson.min_quality_score && feature_quality_score < ruleJson.min_quality_score;\n  \n  if (routeMatch && channelMatch && intentMatch && qualityBelowThreshold) {\n    // Rule matched - block ML authority\n    return {\n      json: {\n        run_id: runData.run_id,\n        ml_authority_allowed: false,\n        action: ruleJson.action,\n        reason: ruleJson.reason,\n        matched_rule_id: ruleJson.rule_id,\n        feature_quality_score: feature_quality_score,\n        inputs: {\n          route_key,\n          channel,\n          intent_key,\n          feature_quality_score\n        }\n      }\n    };\n  }\n}\n\n// No rules matched - allow ML authority\nreturn {\n  json: {\n    run_id: runData.run_id,\n    ml_authority_allowed: true,\n    action: 'ALLOW',\n    reason: 'No blocking policy rules matched',\n    matched_rule_id: null,\n    feature_quality_score: feature_quality_score,\n    inputs: {\n      route_key,\n      channel,\n      intent_key,\n      feature_quality_score\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2000,
+        176
+      ],
+      "id": "034b97ec-1498-4272-af36-da42a4ca6d5e",
+      "name": "Evaluate ML Policy"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO w4_ai_ml_policy_decisions (\n  run_id,\n  ml_authority_allowed,\n  action,\n  matched_rule_id,\n  inputs,\n  reason\n) VALUES (\n  '{{ $('Evaluate ML Policy').item.json.run_id }}',\n  {{ $('Evaluate ML Policy').item.json.ml_authority_allowed }},\n  '{{ $('Evaluate ML Policy').item.json.action }}',\n  {{ $('Evaluate ML Policy').item.json.matched_rule_id ? \"'\" + $('Evaluate ML Policy').item.json.matched_rule_id + \"'\" : 'NULL' }},\n  '{{ JSON.stringify($('Evaluate ML Policy').item.json.inputs) }}'::jsonb,\n  '{{ $('Evaluate ML Policy').item.json.reason }}'\n) RETURNING *;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -1776,
+        176
+      ],
+      "id": "37749649-d212-423d-b749-b433c4bec01d",
+      "name": "Insert Policy Decision"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -1104,
+        176
+      ],
+      "id": "5852dc75-01e0-4dba-887a-478f494cf3b8",
+      "name": "Merge",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO w4_ai_sys_run_events (\n  run_id,\n  step_name,\n  payload_preview\n) VALUES (\n  '{{ $('Normalize ML').item.json.run_id }}',\n  '{{ $('Normalize ML').item.json.step_name }}',\n  '{{ JSON.stringify($('Normalize ML').item.json.payload_preview) }}'::jsonb\n) RETURNING *;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -48,
+        432
+      ],
+      "id": "9f6ebd6b-fbf1-4824-a26e-b7cb3d31e77b",
+      "name": "Log ML Counterfactual Event"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "e2d6b883-c964-4f86-b987-a8331ada224f",
+              "leftValue": "={{ $('Evaluate ML Policy').item.json.ml_authority_allowed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -1552,
+        176
+      ],
+      "id": "6124b278-3e81-479a-96ad-762c979f141f",
+      "name": "IF : ML allowed"
+    },
+    {
+      "parameters": {
+        "jsCode": "const mlScore = $('Compute p_review').first().json;\nconst features = $('Build features').first().json;\n\n// Compute recommendation based on score vs threshold\nconst threshold = mlScore.threshold || 0.7;\nconst p_review = mlScore.p_review;\nconst ml_recommendation = p_review >= threshold ? 'REVIEW' : 'AUTO';\n\nreturn {\n  json: {\n    run_id: $json.run_id,\n    step_name: 'ML_COUNTERFACTUAL',\n    \n    payload_preview: {\n      ml_recommendation: ml_recommendation,\n      ml_score: p_review,\n      threshold: threshold,\n      policy_action: $json.action,\n      policy_reason: $json.reason,\n      ml_authority_allowed: $json.ml_authority_allowed,\n      feature_quality_score: features.feature_quality_score\n    },\n    \n    error: null,\n    duration_ms: null\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1328,
+        80
+      ],
+      "id": "e6658d1a-2a19-4d15-9c09-219fe6909991",
+      "name": "ML recommendation"
+    },
+    {
+      "parameters": {
+        "jsCode": "const features = $('Build features').first().json;\n\nreturn {\n  json: {\n    run_id: $json.run_id,\n    step_name: 'ML_COUNTERFACTUAL',\n    \n    payload_preview: {\n      // ML (explicitly null)\n      ml_recommendation: null,\n      ml_score: null,\n      threshold: null,\n      \n      // governance (from IF node input, which came from Evaluate ML Policy)\n      ml_authority_allowed: $json.ml_authority_allowed,\n      policy_action: $json.action,\n      policy_reason: $json.reason,\n      \n      // quality\n      feature_quality_score: features.feature_quality_score\n    },\n    \n    error: null,\n    duration_ms: null\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1328,
+        272
+      ],
+      "id": "9ba287c9-c5f0-4107-83ef-8804f0b90612",
+      "name": "ML Blocked",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  json: {\n    ...$json,\n    blocked_by_policy: $json.ml_authority_allowed === false\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        176
+      ],
+      "id": "0ba25907-308a-4021-97cd-5bde6ab94132",
+      "name": "Normalize ML"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rulesDecision = $json.rules_decision;\nconst rulesConfidence = Number($json.rules_confidence ?? 0.5);\n\nconst mlDecision = $json.ml_decision;\nconst mlConfidence = Number($json.ml_confidence ?? 0);\n\nlet disagreement_type = 'AGREE';\nlet severity = 1;\nlet reason = 'ML and rules agree';\n\nif (rulesDecision !== mlDecision) {\n  if (mlConfidence >= 0.8 && rulesConfidence <= 0.5) {\n    disagreement_type = 'RULES_WEAK_ML_STRONG';\n    severity = 4;\n    reason = 'ML strongly disagrees with weak rules';\n  } else if (rulesConfidence >= 0.8 && mlConfidence <= 0.5) {\n    disagreement_type = 'RULES_STRONG_ML_WEAK';\n    severity = 2;\n    reason = 'Rules strongly disagree with weak ML';\n  } else if (mlConfidence >= 0.7 && rulesConfidence >= 0.7) {\n    disagreement_type = 'ML_CONFLICTS_RULES';\n    severity = 5;\n    reason = 'Both ML and rules confident but disagree';\n  } else {\n    disagreement_type = 'BOTH_UNCERTAIN';\n    severity = 5;\n    reason = 'Neither ML nor rules confident';\n  }\n}\n\nreturn {\n  run_id: $json.run_id,\n  disagreement_type,\n  severity,\n  needs_review: severity >= 4,\n  rules_score: rulesConfidence,\n  ml_score: mlConfidence,\n  decision_authoritative: rulesDecision,\n  ml_counterfactual: $json.ml_counterfactual,\n  rules_basis: $json.rules_basis,\n  reason\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -672,
+        176
+      ],
+      "id": "446d7d72-0b85-4023-83a9-421e6b7c811f",
+      "name": "Analyze ML vs Rules diagreement"
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "w4_ai_sys_run_events",
+          "mode": "list",
+          "cachedResultName": "w4_ai_sys_run_events"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "run_id": "={{ $json.run_id }}",
+            "error": "NULL",
+            "duration_ms": 0,
+            "created_at": "2026-02-01T13:40:46",
+            "step_name": "ML_RULES_DISAGREEMENT",
+            "payload_preview": "={{ $json }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "event_id",
+              "displayName": "event_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "step_name",
+              "displayName": "step_name",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "payload_preview",
+              "displayName": "payload_preview",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "object",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "error",
+              "displayName": "error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "duration_ms",
+              "displayName": "duration_ms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -464,
+        176
+      ],
+      "id": "f189d787-738e-4f7a-b3ce-83d89f62e5cb",
+      "name": "ML Rules disagreement"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "dd8820dd-7821-4852-b8ef-26fa65a49312",
+              "leftValue": "={{ $json.payload_preview.needs_review }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -256,
+        64
+      ],
+      "id": "b47301d9-80a6-413d-8a37-453dea8d9b26",
+      "name": "Is disagreement review-worthy?"
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "w4_ai_ml_disagreement_queue",
+          "mode": "list",
+          "cachedResultName": "w4_ai_ml_disagreement_queue"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "severity": 0,
+            "ml_score": 0,
+            "rules_score": 0
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "disagreement_type",
+              "displayName": "disagreement_type",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "severity",
+              "displayName": "severity",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ml_score",
+              "displayName": "ml_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "rules_score",
+              "displayName": "rules_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "decision_authoritative",
+              "displayName": "decision_authoritative",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ml_counterfactual",
+              "displayName": "ml_counterfactual",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "object",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "rules_basis",
+              "displayName": "rules_basis",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "object",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "triage_notes",
+              "displayName": "triage_notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        0
+      ],
+      "id": "32e5c8a1-634c-4ac8-a02b-39c05d248923",
+      "name": "Insert rows in a table"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Test run_id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate run_id": {
+      "main": [
+        [
+          {
+            "node": "Create run record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get review_risk model": {
+      "main": [
+        [
+          {
+            "node": "Fetch run data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch run data": {
+      "main": [
+        [
+          {
+            "node": "Count repair events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build features": {
+      "main": [
+        [
+          {
+            "node": "Compute p_review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute p_review": {
+      "main": [
+        [
+          {
+            "node": "Insert ML score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert ML score": {
+      "main": [
+        [
+          {
+            "node": "Log ML Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test run_id": {
+      "main": [
+        [
+          {
+            "node": "Validate run_id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count repair events": {
+      "main": [
+        [
+          {
+            "node": "Build features",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create run record": {
+      "main": [
+        [
+          {
+            "node": "Get review_risk model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log ML Event": {
+      "main": [
+        [
+          {
+            "node": "Fetch ML policy rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch ML policy rules": {
+      "main": [
+        [
+          {
+            "node": "Evaluate ML Policy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate ML Policy": {
+      "main": [
+        [
+          {
+            "node": "Insert Policy Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Policy Decision": {
+      "main": [
+        [
+          {
+            "node": "IF : ML allowed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Normalize ML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF : ML allowed": {
+      "main": [
+        [
+          {
+            "node": "ML recommendation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ML Blocked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ML recommendation": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ML Blocked": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Normalize ML": {
+      "main": [
+        [
+          {
+            "node": "Analyze ML vs Rules diagreement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze ML vs Rules diagreement": {
+      "main": [
+        [
+          {
+            "node": "ML Rules disagreement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ML Rules disagreement": {
+      "main": [
+        [
+          {
+            "node": "Is disagreement review-worthy?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is disagreement review-worthy?": {
+      "main": [
+        [
+          {
+            "node": "Insert rows in a table",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log ML Counterfactual Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {
+    "When clicking ‘Execute workflow’": [
+      {
+        "json": {},
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  }
+}

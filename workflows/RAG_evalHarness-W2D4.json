@@ -1,0 +1,420 @@
+{
+  "name": "RAG_evalHarness-W2D4",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -448,
+        128
+      ],
+      "id": "19d414b6-b2bf-4386-a858-2a4601481a06",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "rag_golden_queries_w2",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "surface",
+              "condition": "eq",
+              "keyValue": "knowledge_base"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -224,
+        128
+      ],
+      "id": "02e311f4-b972-48a7-bd23-1a6be798e0eb",
+      "name": "Get many rows"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c01a3f2f-f035-4f82-a05a-d3e2f7b2d55e",
+              "name": "run_id",
+              "value": "={{ $json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "5acebe01-83a2-45c6-9075-26e8b602cef4",
+              "name": "query_text",
+              "value": "={{ $json.query_text }}",
+              "type": "string"
+            },
+            {
+              "id": "91fabe72-fdf2-4ac0-abd8-19a1f48d137e",
+              "name": "expected_doc_id",
+              "value": "={{ $json.expected_doc_id }}",
+              "type": "string"
+            },
+            {
+              "id": "eb699f0e-9b65-453d-bc57-35205b9d3581",
+              "name": "expected_answer_contains",
+              "value": "={{ $json.expected_answer_contains }}",
+              "type": "string"
+            },
+            {
+              "id": "7dc02501-c524-4b42-a954-d25da1a6c870",
+              "name": "surface",
+              "value": "={{ $json.surface }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        0
+      ],
+      "id": "b18a1d38-89c7-47d1-8f80-2b7acdc651e4",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        0,
+        0
+      ],
+      "id": "1700c977-89dd-400d-8a44-33483696a81c",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "mode": "load",
+        "tableName": {
+          "__rl": true,
+          "value": "rag_golden_queries_w2",
+          "mode": "list",
+          "cachedResultName": "rag_golden_queries_w2"
+        },
+        "prompt": "={{ $json.query_text }}",
+        "topK": 5,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.3,
+      "position": [
+        448,
+        0
+      ],
+      "id": "acd0efba-9f05-4690-8450-9c3c83881a62",
+      "name": "Supabase Vector Store"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        528,
+        224
+      ],
+      "id": "3b34c7e2-ac8b-496d-a1a6-8c2621dab06c",
+      "name": "Embeddings OpenAI"
+    },
+    {
+      "parameters": {
+        "jsCode": "const matches = $json.matches || [];\n\nconst top1 = matches[0] || {};\nconst top2 = matches[1] || {};\n\nconst top1_doc_id = top1.doc_id ?? null;\nconst top1_similarity = top1.similarity ?? 0;\nconst top2_similarity = top2.similarity ?? 0;\n\nconst margin = top1_similarity - top2_similarity;\nconst expected = $json.expected_doc_id;\n\nconst hit_at_1 = top1_doc_id === expected;\nconst hit_at_k = matches.some(m => m.doc_id === expected);\n\n// temporary gates\nconst S_min = 0.78;\nconst M_min = 0.04;\n\nlet route_suggested;\nif (top1_similarity < S_min) {\n  route_suggested = \"FALLBACK\";\n} else if (margin < M_min) {\n  route_suggested = \"REVIEW_NEEDED\";\n} else {\n  route_suggested = \"ANSWER\";\n}\n\nreturn {\n  ...$json,\n  top1_doc_id,\n  top1_similarity,\n  top2_similarity,\n  margin,\n  hit_at_1,\n  hit_at_k,\n  route_suggested\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        128
+      ],
+      "id": "51b92108-4147-4523-81a1-79ee3e61b09e",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "rag_test_results",
+          "mode": "list",
+          "cachedResultName": "rag_test_results"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "similarity_score": 0,
+            "created_at": "={{ $now.toFormat('yyyy-MM-dd_HHmmss') }}",
+            "test_run_id": "=test_run_{{ $now.toFormat('yyyy-MM-dd_HHmmss') }}",
+            "query_id": "={{ $('Code in JavaScript1').item.json.query_id }}",
+            "query_text": "={{ $('Edit Fields').item.json.query_text }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "test_run_id",
+              "displayName": "test_run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "query_id",
+              "displayName": "query_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "query_text",
+              "displayName": "query_text",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "difficulty",
+              "displayName": "difficulty",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "expected_doc_id",
+              "displayName": "expected_doc_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "retrieved_doc_id",
+              "displayName": "retrieved_doc_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "similarity_score",
+              "displayName": "similarity_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "result",
+              "displayName": "result",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "evaluation",
+              "displayName": "evaluation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "all_matches",
+              "displayName": "all_matches",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "object",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1056,
+        0
+      ],
+      "id": "17742149-5bce-4021-ae91-6bc6a8e9b57f",
+      "name": "Insert rows in a table"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get all retrieved items for THIS query\nconst items = $items();\n\n// Pull query-level fields from the first item\nconst query_text = items[0].json.query_text;\nconst expected_doc_id = items[0].json.expected_doc_id;\n\n// Build matches array\nconst matches = items.map(i => ({\n  doc_id:\n    i.json.document?.metadata?.doc_id ??\n    i.json.document?.metadata?.topic ??\n    null,\n  similarity: 1 - (i.json.score ?? 0),\n  content: i.json.document?.pageContent ?? \"\"\n}));\n\nreturn {\n  query_text,\n  expected_doc_id,\n  matches\n};\n\nreturn {\n  query_text: $json.query_text,\n  expected_doc_id: $json.expected_doc_id,\n    query_text,\n    expected_doc_id,\n    matches,\n\n  match: {\n    doc_id:\n      $json.document?.metadata?.doc_id ??\n      $json.document?.metadata?.topic ??\n      null,\n    similarity: $json.score ?? 0,\n    content: $json.document?.pageContent ?? \"\"\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        0
+      ],
+      "id": "78807a33-c0e9-4b7a-99f3-ff67b05ecdb4",
+      "name": "Aggregate"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Get many rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get many rows": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Supabase Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Vector Store": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings OpenAI": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Supabase Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Get many rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert rows in a table": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Insert rows in a table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {}
+}

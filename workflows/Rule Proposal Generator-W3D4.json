@@ -1,0 +1,390 @@
+{
+  "name": "Rule Proposal Generator-W3D4",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -224,
+        96
+      ],
+      "id": "6de69d8a-eb6a-442b-bfe3-4b8c2e45e8c1",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Current ruleset version: {{ $json.rules_version }}\n\nCurrent rules JSON:\n{{ $json.rules_snapshot }}\n\nDrift case:\nUser message: \"{{ $json.message_text }}\"\nShadow intent: \"{{ $json.shadow_intent }}\"\n\nGenerate ONE proposal with EXACTLY this JSON shape:\n\n{\n  \"proposal_type\": \"ADD_RULE\",\n  \"target_ruleset_version\": <number>,\n  \"new_rule\": {\n    \"id\": \"<string>\",\n    \"name\": \"<string>\",\n    \"route\": \"<string>\",\n    \"match\": {\n      \"type\": \"keyword OR regex\",\n      \"pattern\": \"<string>\"\n    },\n    \"weight\": <number>\n  },\n  \"tests\": [\n    { \"input\": \"<string>\", \"expected_route\": \"<string>\" },\n    { \"input\": \"<string>\", \"expected_route\": \"<string>\" },\n    { \"input\": \"<string>\", \"expected_route\": \"<string>\" }\n  ],\n  \"rationale\": \"<string>\"\n}\n\nRules:\n- proposal_type must be \"ADD_RULE\"\n- tests must contain AT LEAST 3 items\n- Do NOT include any other keys\n- Output JSON ONLY\n- target_ruleset_version MUST equal {{ $json.rules_version }}\n- You are NOT allowed to increment or change versions\n\n",
+        "options": {
+          "systemMessage": "You generate routing rule proposals.\n\nYou MUST output ONLY valid JSON.\nNo markdown.\nNo commentary.\nNo extra keys.\nNo trailing text.\n\nIf you cannot generate a valid proposal, output:\n{\"error\":\"NO_PROPOSAL\"}\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        896,
+        96
+      ],
+      "id": "d0751ec1-abb9-4132-9909-ed3d68011f8d",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "builtInTools": {},
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        976,
+        320
+      ],
+      "id": "e15b44e0-6e58-4890-a04d-419658bd5a69",
+      "name": "OpenAI Chat Model"
+    },
+    {
+      "parameters": {
+        "jsCode": "const proposal = items[0].json;\n\n// Helper\nconst fail = (msg) => {\n  throw new Error(`Invalid proposal shape: ${msg}`);\n};\n\nif (!proposal || typeof proposal !== 'object') {\n  fail('proposal is not an object');\n}\n\nif (proposal.proposal_type !== 'ADD_RULE') {\n  fail('proposal_type must be ADD_RULE');\n}\n\nif (typeof proposal.target_ruleset_version !== 'number') {\n  fail('target_ruleset_version missing or not number');\n}\n\nconst r = proposal.new_rule;\nif (!r) fail('new_rule missing');\n\nif (!r.id || typeof r.id !== 'string') fail('new_rule.id missing');\nif (!r.name || typeof r.name !== 'string') fail('new_rule.name missing');\nif (!r.route || typeof r.route !== 'string') fail('new_rule.route missing');\nif (typeof r.weight !== 'number') fail('new_rule.weight missing');\n\nif (!r.match) fail('new_rule.match missing');\nif (!['keyword','regex'].includes(r.match.type)) {\n  fail('match.type invalid');\n}\nif (!r.match.pattern || typeof r.match.pattern !== 'string') {\n  fail('match.pattern missing');\n}\n\nif (!Array.isArray(proposal.tests) || proposal.tests.length < 3) {\n  fail('tests must be array with >= 3 items');\n}\n\nfor (const t of proposal.tests) {\n  if (!t.input || !t.expected_route) {\n    fail('each test must have input and expected_route');\n  }\n}\n\nif (!proposal.rationale || typeof proposal.rationale !== 'string') {\n  fail('rationale missing');\n}\n\nreturn { json: proposal };\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        96
+      ],
+      "id": "8c062176-fe52-4657-8596-c5d07b0549b0",
+      "name": "Proposal validation code"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merged input contains:\n// - 1 ruleset row\n// - N drift rows\n\nconst itemsAll = $input.all();\n\n// Extract ruleset (has version + rules_json)\nconst rulesItem = itemsAll.find(i =>\n  i.json.version !== undefined && i.json.rules_json !== undefined\n);\n\nif (!rulesItem) {\n  throw new Error(\"Ruleset row not found in merged input\");\n}\n\nconst rules_version = rulesItem.json.version;\nconst rules_snapshot = rulesItem.json.rules_json;\n\n// Extract most recent drift case (has message_text + disagree = true)\nconst driftItem = itemsAll.find(i =>\n  i.json.message_text && i.json.disagree === true\n);\n\n// If no drift exists, exit cleanly\nif (!driftItem) {\n  return [{\n    json: {\n      status: \"NO_DRIFT_CASE\",\n      reason: \"No recent disagreement cases found\"\n    }\n  }];\n}\n\n// Drift fields\nconst message_text = driftItem.json.message_text;\nconst shadow_intent = driftItem.json.shadow_intent;\n\nreturn [{\n  json: {\n    rules_version,\n    rules_snapshot,\n    message_text,\n    shadow_intent\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        96
+      ],
+      "id": "d32572b6-4395-4044-afd6-b41dd05c6c8c",
+      "name": "Prompt Contractor Builder"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  run_id,\n  created_at,\n  message_text,\n  final_intent,\n  final_confidence,\n  shadow_intent,\n  shadow_confidence,\n  drift_score,\n  disagree,\n  decision_trace\nfrom w3_router_runs\nwhere disagree = true\norder by created_at desc\nlimit 100;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        192
+      ],
+      "id": "5b960113-9011-4f3f-9ae0-0edfa5d83c9d",
+      "name": "Drift case SQL",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        224,
+        96
+      ],
+      "id": "dd8f8f1b-42d5-4ca9-a908-3880a98a71ed",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "52beb906-4b65-454c-b0b9-a4460bff55f7",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "=NO_DRIFT_CASE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        672,
+        96
+      ],
+      "id": "1543dd81-3feb-4f9b-8e1c-d0adc8bb4710",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select version, rules_json\nfrom ai_rule_sets\nwhere name = 'intent_router'\n  and status = 'ACTIVE'\nlimit 1;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        0
+      ],
+      "id": "3f8b054c-f5f9-4fa5-a333-b0fc860a4db5",
+      "name": "Ruleset Query"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Handle AI Agent output wrapped as string\nlet raw = items[0].json;\n\n// If output is wrapped in { output: \"...\" }\nif (raw.output && typeof raw.output === 'string') {\n  let cleaned = raw.output\n    .replace(/```json|```/g, '')\n    .trim();\n\n  try {\n    return [{ json: JSON.parse(cleaned) }];\n  } catch (e) {\n    throw new Error(\"Failed to parse LLM JSON output\");\n  }\n}\n\n// If already an object, pass through\nreturn [{ json: raw }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        96
+      ],
+      "id": "95ce48b9-ee43-4a61-b4d7-32c02a6fc70e",
+      "name": "Parse LLM Proposal JSON"
+    },
+    {
+      "parameters": {
+        "jsCode": "const proposal = $input.first().json;\n\n// Transform the proposal into the format expected by w3_ai_rule_proposals table\nconst proposedRulesJson = {\n  rules: [\n    {\n      id: proposal.new_rule.id,\n      name: proposal.new_rule.name,\n      route: proposal.new_rule.route,\n      match_type: proposal.new_rule.match.type,\n      pattern: proposal.new_rule.match.pattern,\n      weight: proposal.new_rule.weight,\n      is_active: true\n    }\n  ]\n};\n\n// Build evidence object\nconst evidence = {\n  proposal_type: proposal.proposal_type,\n  tests: proposal.tests,\n  generated_by: \"LLM\",\n  timestamp: new Date().toISOString()\n};\n\n// Return data ready for database insertion\nreturn [{\n  json: {\n    rule_set_name: 'intent_router',\n    base_version: proposal.target_ruleset_version,\n    proposed_rules_json: proposedRulesJson,\n    proposal_type: 'SNAPSHOT', // Database uses SNAPSHOT or PATCH\n    rationale: proposal.rationale,\n    evidence: evidence,\n    expected_impact: null, // Can calculate later\n    status: 'PENDING'\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        96
+      ],
+      "id": "c23cb3c9-0247-4f73-95ff-421e3303cff0",
+      "name": "Transforming to DB format"
+    },
+    {
+      "parameters": {
+        "tableId": "w3_ai_rule_proposals",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "rule_set_name",
+              "fieldValue": "={{ $json.rule_set_name }}"
+            },
+            {
+              "fieldId": "base_version",
+              "fieldValue": "={{ $json.base_version }}"
+            },
+            {
+              "fieldId": "proposed_rules_json",
+              "fieldValue": "={{ $json.proposed_rules_json }}"
+            },
+            {
+              "fieldId": "proposal_type",
+              "fieldValue": "={{ $json.proposal_type }}"
+            },
+            {
+              "fieldId": "rationale",
+              "fieldValue": "={{ $json.rationale }}"
+            },
+            {
+              "fieldId": "evidence",
+              "fieldValue": "={{ $json.evidence }}"
+            },
+            {
+              "fieldId": "expected_impact",
+              "fieldValue": "={{ $json.expected_impact }}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "={{ $json.status }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1920,
+        96
+      ],
+      "id": "35c5005e-b6be-44bf-a47f-b62dd9474391",
+      "name": "Insert into w3_ai_rule_proposals"
+    },
+    {
+      "parameters": {
+        "jsCode": "const insertedProposal = $input.first().json;\n\nreturn [{\n  json: {\n    success: true,\n    proposal_id: insertedProposal.id,\n    status: 'PENDING',\n    message: 'Proposal created successfully and awaiting review',\n    proposal: {\n      id: insertedProposal.id,\n      rationale: insertedProposal.rationale,\n      created_at: insertedProposal.created_at\n    }\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2128,
+        96
+      ],
+      "id": "9817b4b7-b7c3-4650-9ea9-6247b620469e",
+      "name": "Response"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Drift case SQL",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Ruleset Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse LLM Proposal JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prompt Contractor Builder": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Drift case SQL": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Prompt Contractor Builder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [],
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ruleset Query": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse LLM Proposal JSON": {
+      "main": [
+        [
+          {
+            "node": "Proposal validation code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Proposal validation code": {
+      "main": [
+        [
+          {
+            "node": "Transforming to DB format",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transforming to DB format": {
+      "main": [
+        [
+          {
+            "node": "Insert into w3_ai_rule_proposals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert into w3_ai_rule_proposals": {
+      "main": [
+        [
+          {
+            "node": "Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {}
+}

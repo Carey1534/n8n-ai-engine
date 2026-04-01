@@ -1,0 +1,990 @@
+{
+  "name": "RulesFirstRouter-W3D2",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1120,
+        96
+      ],
+      "id": "ddc70096-61e3-45cd-99a2-30f71c307e11",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "b14671a2-2a5a-4261-bead-efda0fe800ea",
+              "leftValue": "={{ $json.message_text_norm }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -224,
+        96
+      ],
+      "id": "3b732831-ff66-445f-a79e-a7253409a437",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select *\nfrom public.w3_router_rules\nwhere is_active = true;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        448,
+        192
+      ],
+      "id": "c05bd41c-3d43-4c01-88ce-10c70e38f251",
+      "name": "Execute a SQL query",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "tableId": "w3_router_runs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "run_id",
+              "fieldValue": "={{ $('Set Initial values').item.json.run_id }}"
+            },
+            {
+              "fieldId": "channel",
+              "fieldValue": "={{ $('Set Initial values').item.json.channel }}"
+            },
+            {
+              "fieldId": "message_text",
+              "fieldValue": "={{ $('Set Initial values').item.json.message_text_raw.toLowerCase().trim() }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        0,
+        192
+      ],
+      "id": "31f0062b-786b-4f41-a035-dfc5cfe149e6",
+      "name": "Insert w3_router_runs"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the normalized message text from the Set values node\nconst text = $('Set Norm text value').first().json.message_text_norm;\n\n// Get all the rules from the current input (Execute SQL query node)\nconst items = $input.all();\n\nlet routeScores = {};\nlet matchedRules = [];\n\nfor (const item of items) {\n  const rule = item.json;\n  let matched = false;\n  \n  if (rule.match_type === 'keyword') {\n    const pattern = rule.pattern.toLowerCase();\n    matched = text.includes(pattern);\n  }\n  \n  if (rule.match_type === 'regex') {\n    const re = new RegExp(rule.pattern, 'i');\n    matched = re.test(text);\n  }\n  \n  if (matched) {\n    matchedRules.push({\n      rule_id: rule.id,\n      name: rule.name || 'Unnamed',\n      route: rule.route,\n      pattern: rule.pattern,\n      weight: Number(rule.weight || 1)\n    });\n    \n    routeScores[rule.route] = (routeScores[rule.route] || 0) + Number(rule.weight || 1);\n  }\n}\n\n// Find top scoring route\nlet topRoute = null;\nlet topScore = 0;\nlet totalScore = 0;\n\nfor (const [route, score] of Object.entries(routeScores)) {\n  totalScore += score;\n  if (score > topScore) {\n    topScore = score;\n    topRoute = route;\n  }\n}\n\n// Calculate confidence\nconst confidence = topScore > 0 ? topScore / (totalScore + 1) : 0;\n\n// Build reason text - THIS IS THE NEW PART\nconst matchedPatterns = matchedRules.map(r => r.pattern).join(', ');\nconst rulesReason = matchedRules.length > 0 \n  ? `Matched ${matchedRules.length} rule(s): ${matchedPatterns}`\n  : 'No rules matched';\n\nreturn [{\n  json: {\n    matched_rules: matchedRules,\n    route_scores: routeScores,\n    top_route: topRoute,\n    top_score: topScore,\n    confidence: confidence,\n    rules_reason: rulesReason,  // <-- ADD THIS LINE\n    rules_used: matchedRules.length\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        192
+      ],
+      "id": "53aa0599-78d7-44e1-821a-2e4add74223b",
+      "name": "Score Rules"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "a3d808f7-a63f-43e2-870f-f3d45d148be5",
+              "leftValue": "={{ $json.confidence }}",
+              "rightValue": 0.75,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            },
+            {
+              "id": "87786c9f-7c91-44f0-aab8-309415fd6d8b",
+              "leftValue": "={{ $json.top_score }}",
+              "rightValue": 5,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1120,
+        192
+      ],
+      "id": "dea1c1f8-2126-4a10-aaa7-8e85dd1fb464",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1424,
+        576
+      ],
+      "id": "5907b8aa-0258-4e1d-ac74-db0e0902b025",
+      "name": "OpenAI Chat Model"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "84087c1a-e3fd-4d51-9f1c-44501dfa9e54",
+              "name": "message",
+              "value": "Needs reviewed due to empty message_text_norm ",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "f08ac4d4-0257-48ee-b9f7-afdab5a652fe",
+      "name": "Skip routing, mark review"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2cd7ad50-0796-470e-8710-899c1fbb1b46",
+              "name": "message_text_raw",
+              "value": "={{ $('Set Initial values').item.json.message_text_raw }}",
+              "type": "string"
+            },
+            {
+              "id": "0efa8893-18cd-4ae4-b1c4-ece94ff7bce8",
+              "name": "channel",
+              "value": "={{ $('Set Initial values').item.json.channel }}",
+              "type": "string"
+            },
+            {
+              "id": "08a7f53d-2466-4c1c-8c79-ccedfa741b72",
+              "name": "from_address",
+              "value": "={{ $('Set Initial values').item.json.from_address }}",
+              "type": "string"
+            },
+            {
+              "id": "34630079-d5ca-4374-8133-a8ac7b649ac1",
+              "name": "message_id",
+              "value": "={{ $('Set Initial values').item.json.message_id }}",
+              "type": "string"
+            },
+            {
+              "id": "2a6c2892-df24-45ed-8b1e-eaa62f85279f",
+              "name": "message_text_norm",
+              "value": "={{ $('Set Norm text value').item.json.message_text_norm }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        192
+      ],
+      "id": "dec75b73-6a66-469e-8177-8e7766f8f75c",
+      "name": "Preserve values"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4428f9ab-ba2d-425d-b6f9-f93a2e9ca834",
+              "name": "message_text_raw",
+              "value": "={{ $json.message_text_raw }}",
+              "type": "string"
+            },
+            {
+              "id": "9274c4c3-57c1-449c-a5e3-62bea9273447",
+              "name": "channel",
+              "value": "={{ $json.channel }}",
+              "type": "string"
+            },
+            {
+              "id": "714e1f6b-7c53-4c28-bd68-0c0e5e1e02b7",
+              "name": "from_address",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "fcabeaeb-4522-41a6-84f4-bd84ec6b6838",
+              "name": "message_id",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -672,
+        96
+      ],
+      "id": "dec2e57a-6365-48c5-8751-0d92905d27ed",
+      "name": "Set Initial values"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ba9934eb-efef-4b66-ab80-0862dea0af67",
+              "name": "message_text_raw",
+              "value": "={{ $json.message_text_raw }}",
+              "type": "string"
+            },
+            {
+              "id": "3173d976-1af7-462f-a4c9-e2331f871bf4",
+              "name": "channel",
+              "value": "={{ $json.channel }}",
+              "type": "string"
+            },
+            {
+              "id": "d68fd347-824c-4dfa-8b4c-2e6199db6879",
+              "name": "from_address",
+              "value": "={{ $json.from_address }}",
+              "type": "string"
+            },
+            {
+              "id": "d3244c0f-1bf0-4db4-a4d8-5ced9c06f922",
+              "name": "message_id",
+              "value": "={{ $json.message_id }}",
+              "type": "string"
+            },
+            {
+              "id": "3cb948cb-e8f5-4c67-a06f-11e98c0f5eda",
+              "name": "message_text_norm",
+              "value": "={{ $json.message_text_raw.toLowerCase().trim() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -448,
+        96
+      ],
+      "id": "696cd073-aa86-4e13-a08b-51e83a35fc19",
+      "name": "Set Norm text value"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "21f0d205-119e-4b6b-bb11-4d272461e9b7",
+              "name": "matched_rules",
+              "value": "={{ $json.matched_rules }}",
+              "type": "array"
+            },
+            {
+              "id": "6ec984b5-0321-4c96-b864-0f9c95b71448",
+              "name": "route_scores",
+              "value": "={{ $json.route_scores }}",
+              "type": "object"
+            },
+            {
+              "id": "3d616a81-e53e-472f-8f85-b98bc5f7be08",
+              "name": "top_route",
+              "value": "={{ $json.top_route }}",
+              "type": "string"
+            },
+            {
+              "id": "1994a715-ddd7-4295-a74c-e3a04757e242",
+              "name": "top_score",
+              "value": "={{ $json.top_score }}",
+              "type": "number"
+            },
+            {
+              "id": "510483fb-dbe0-4678-8d83-945e0c378e40",
+              "name": "confidence",
+              "value": "={{ $json.confidence }}",
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        896,
+        192
+      ],
+      "id": "11d0a9c8-74c8-4f2f-866c-c43a5cc42436",
+      "name": "Normalize scoring output"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={\n  \"message\": \"{{ $('Set Initial values').first().json.message_text_raw }}\",\n  \"available_routes\": [\"FAQ\", \"LEAD\", \"BILLING\", \"COMPLAINT\", \"OTHER\"]\n}\n",
+        "options": {
+          "systemMessage": "You are an intent routing classifier used only when deterministic rules fail.\n\nYou must:\n- Choose exactly ONE route from the allowed list\n- Return valid JSON only\n- Be conservative: low confidence if unsure\n\nAllowed routes:\nFAQ, LEAD, BILLING, COMPLAINT, OTHER\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1344,
+        352
+      ],
+      "id": "07d1db0d-6d5e-42c3-9323-3cb8f492841d",
+      "name": "LLM Intent judge",
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return {\n  json: {\n    // identifiers needed downstream\n    run_id: $json.run_id,\n    message_text_raw: $json.message_text_raw,\n    channel: $json.channel,\n    final_route: $json.final_route,\n    final_confidence: $json.final_confidence,\n    decision_source: $json.decision_source,\n    needs_human_review: $json.needs_human_review,\n    llm_explanation: $json.llm_explanation ?? null,\n\n    // evaluated decision trace (REAL OBJECT)\n    decision_trace: {\n      input: {\n        text: $json.message_text_raw,\n        channel: $json.channel\n      },\n      rules: {\n        matched_rules: $json.matched_rules ?? [],\n        route_scores: $json.route_scores ?? {},\n        top_route: $json.top_route ?? null,\n        confidence: $json.confidence ?? 0\n      },\n      llm: {\n        used: $json.decision_source === \"LLM\",\n        route: $json.final_route ?? null,\n        confidence: $json.final_confidence ?? null,\n        explanation: $json.llm_explanation ?? null\n      },\n      final: {\n        route: $json.final_route,\n        confidence: $json.final_confidence,\n        source: $json.decision_source,\n        needs_human_review: $json.needs_human_review\n      }\n    }\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        48
+      ],
+      "id": "978c5e67-1b4e-4c62-9843-1c1f85c8fbc8",
+      "name": "Build decision trace"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "builtInTools": {},
+        "options": {
+          "maxTokens": 100,
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        2224,
+        576
+      ],
+      "id": "1ea605ba-4d50-4229-b94f-5ba5746a86f4",
+      "name": "OpenAI Chat Model1"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Message: \"{{ $('Set Norm text value').first().json.message_text_norm }}\"\n\nRules chose: {{ $json.final_intent }}\n\nMatched patterns: {{ $('Score Rules').first().json.rules_reason }}\n\nEvaluate this decision. Return JSON only, no markdown.",
+        "options": {
+          "systemMessage": "You are a routing quality checker. Given a customer message and the route chosen by rules, evaluate if you agree.\n\nVALID ROUTES (you MUST choose one of these):\n- FAQ (Frequently asked questions, pricing, general info)\n- BOOKING (Appointment scheduling, reservations)\n- BILLING (Invoices, payments, charges)\n- COMPLAINT (Negative feedback, issues, problems)\n- LEAD (Sales inquiry, interested in services)\n- OTHER (Doesn't fit other categories)\n\nRespond ONLY with valid JSON, no markdown:\n{\n  \"shadow_intent\": \"one of the routes above\",\n  \"shadow_confidence\": 0.85,\n  \"shadow_reason\": \"brief explanation\",\n  \"expected_intent_if_different\": null\n}\n\nRules:\n1. shadow_intent MUST be one of: FAQ, BOOKING, BILLING, COMPLAINT, LEAD, OTHER\n2. Set expected_intent_if_different ONLY if you disagree with rules\n3. Confidence should be 0.0 to 1.0\n4. Keep reason under 100 characters"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        2144,
+        352
+      ],
+      "id": "bc6425dd-3526-403e-bbde-d8c1f1a1dfd7",
+      "name": "Shadow LLM Judge"
+    },
+    {
+      "parameters": {
+        "jsCode": "// =====================\n// Constants\n// =====================\nconst ROUTE_SOURCE = \"LLM_FALLBACK\";\nconst FINAL_SOURCE = \"LLM\";\nconst DEFAULT_INTENT = \"OTHER\";\nconst DEFAULT_CONFIDENCE = 0.3;\nconst CONFIDENCE_REVIEW_THRESHOLD = 0.65;\n\n// =====================\n// Inputs\n// =====================\nconst llmResponse = $input.first().json;\nconst messageData = $('Set Norm text value').first().json;\nconst scoreResult = $('Score Rules').first().json;\nconst runId = $('Insert w3_router_runs').first().json.run_id;\n\n// =====================\n// Parse LLM Output\n// =====================\nlet intent = DEFAULT_INTENT;\nlet confidence = DEFAULT_CONFIDENCE;\nlet reasoning = \"LLM classification\";\nlet parseError = false;\n\ntry {\n  let rawContent;\n\n  if (typeof llmResponse.output === \"string\") {\n    rawContent = llmResponse.output;\n  } else if (typeof llmResponse.text === \"string\") {\n    rawContent = llmResponse.text;\n  } else {\n    throw new Error(\"No parseable LLM output field found\");\n  }\n\n  // Strip markdown/code fences\n  const cleaned = rawContent\n    .replace(/```json|```/gi, \"\")\n    .trim();\n\n  const parsed = JSON.parse(cleaned);\n\n  intent = (parsed.intent || parsed.route || DEFAULT_INTENT).toUpperCase();\n  confidence = typeof parsed.confidence === \"number\"\n    ? parsed.confidence\n    : 0.8;\n\n  reasoning = parsed.reasoning || parsed.rationale || reasoning;\n\n} catch (e) {\n  parseError = true;\n  intent = DEFAULT_INTENT;\n  confidence = DEFAULT_CONFIDENCE;\n  reasoning = `LLM parse error: ${e.message}`;\n}\n\n// =====================\n// Decision Trace\n// =====================\nconst needsHumanReview = confidence < CONFIDENCE_REVIEW_THRESHOLD || parseError;\n\nconst decisionTrace = {\n  input: {\n    text: messageData.message_text_raw,\n    channel: messageData.channel\n  },\n  rules: {\n    matched_rules: scoreResult.matched_rules || [],\n    route_scores: scoreResult.route_scores || {},\n    top_route: scoreResult.top_route || null,\n    confidence: scoreResult.confidence || 0\n  },\n  llm: {\n    used: true,\n    route: intent,\n    confidence,\n    explanation: reasoning\n  },\n  final: {\n    route: intent,\n    source: FINAL_SOURCE,\n    confidence,\n    needs_human_review: needsHumanReview\n  }\n};\n\n// =====================\n// Output\n// =====================\nreturn [{\n  json: {\n    run_id: runId,\n    final_intent: intent,\n    final_confidence: confidence,\n    route_source: ROUTE_SOURCE,\n    needs_human_review: needsHumanReview,\n    llm_parse_error: parseError,\n    decision_trace: decisionTrace\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        352
+      ],
+      "id": "f9906cbc-7c82-4e8f-8c14-4aa5a6d3c4a0",
+      "name": "Parse LLM Results"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "w3_router_runs",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "run_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Insert w3_router_runs').first().json.run_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "route",
+              "fieldValue": "={{ $json.final_route }}"
+            },
+            {
+              "fieldId": "confidence",
+              "fieldValue": "={{ $json.final_confidence }}"
+            },
+            {
+              "fieldId": "decision_trace",
+              "fieldValue": "={{ $json.decision_trace }}"
+            },
+            {
+              "fieldId": "final_intent",
+              "fieldValue": "={{ $json.final_intent }}"
+            },
+            {
+              "fieldId": "route_source",
+              "fieldValue": "={{ $json.route_source }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1920,
+        352
+      ],
+      "id": "2ea0ed0b-ad3b-4c18-80cc-4e792bb96cb0",
+      "name": "Update w3_router_runs - LLM"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "w3_router_runs",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "run_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Insert w3_router_runs').first().json.run_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "route",
+              "fieldValue": "={{ $json.final_route }}"
+            },
+            {
+              "fieldId": "confidence",
+              "fieldValue": "={{ $json.final_confidence }}"
+            },
+            {
+              "fieldId": "deprecated_explanation",
+              "fieldValue": "={{ $json.llm_explanation }}"
+            },
+            {
+              "fieldId": "decision_trace",
+              "fieldValue": "={{ $json.decision_trace }}"
+            },
+            {
+              "fieldId": "final_intent",
+              "fieldValue": "={{ $json.final_route }}"
+            },
+            {
+              "fieldId": "route_source",
+              "fieldValue": "={{ $('Assemble Final Decision (Rules)').first().json.ROUTE_SOURCE }}"
+            },
+            {
+              "fieldId": "final_confidence",
+              "fieldValue": "={{ $json.final_confidence }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1920,
+        48
+      ],
+      "id": "967aa749-2204-4aa0-a60e-ce71cca51b8e",
+      "name": "Update w3_router_runs - RULES"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "w3_router_runs",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "run_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.run_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "shadow_intent",
+              "fieldValue": "={{ $json.shadow_intent }}"
+            },
+            {
+              "fieldId": "shadow_confidence",
+              "fieldValue": "={{ $json.shadow_confidence }}"
+            },
+            {
+              "fieldId": "shadow_reason",
+              "fieldValue": "={{ $json.shadow_reason }}"
+            },
+            {
+              "fieldId": "disagree",
+              "fieldValue": "={{ $json.disagree }}"
+            },
+            {
+              "fieldId": "disagree_reason",
+              "fieldValue": "={{ $json.disagree_reason }}"
+            },
+            {
+              "fieldId": "drift_score",
+              "fieldValue": "={{ $json.drift_score }}"
+            },
+            {
+              "fieldId": "final_confidence",
+              "fieldValue": "={{ $('Update w3_router_runs - LLM').item.json.confidence }}"
+            },
+            {
+              "fieldId": "shadow_model",
+              "fieldValue": "={{ $json.shadow_model }}"
+            },
+            {
+              "fieldId": "shadow_latency_ms",
+              "fieldValue": "={{ $json.shadow_latency_ms }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2720,
+        352
+      ],
+      "id": "e563c974-ddc2-4eff-8b3c-e14a10b35d2e",
+      "name": "Update Shadow runs in w3_router_runs"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get inputs\nconst shadowResponse = $input.first().json;\nconst runId = $('Insert w3_router_runs').first().json.run_id;\n\n// Try to get routing decision from either path\nlet routingDecision;\ntry {\n  routingDecision = $('Parse LLM Results').first().json;\n} catch (e) {\n  routingDecision = $('Routing Decision Object').first().json;\n}\n\n// Parse the shadow LLM output\nlet shadowIntent = null;\nlet shadowConfidence = null;\nlet shadowReason = null;\nlet parseError = false;\n\ntry {\n  const parsed = JSON.parse(shadowResponse.output);\n  shadowIntent = parsed.shadow_intent;\n  shadowConfidence = parsed.shadow_confidence || 0;\n  shadowReason = parsed.shadow_reason || \"No reason provided\";\n} catch (e) {\n  parseError = true;\n  shadowIntent = \"PARSE_ERROR\";\n  shadowConfidence = 0;\n  shadowReason = `Parse error: ${e.message}`;\n}\n\n// Get the decision (works for both paths)\nconst rulesIntent = routingDecision.final_intent || routingDecision.final_route;\nconst rulesConfidence = routingDecision.final_confidence || routingDecision.confidence;\n\n// Compare shadow vs actual decision\nconst disagree = shadowIntent !== rulesIntent;\n\n// Build disagreement reason\nlet disagreeReason = null;\nif (disagree && !parseError) {\n  disagreeReason = `Shadow chose ${shadowIntent} (${(shadowConfidence * 100).toFixed(0)}%) vs System chose ${rulesIntent} (${(rulesConfidence * 100).toFixed(0)}%). Shadow: ${shadowReason}`;\n}\n\n// Calculate drift score\nconst driftScore = disagree ? Math.abs(shadowConfidence - rulesConfidence) : 0;\n\n// Return complete shadow result\nreturn [{\n  json: {\n    run_id: runId,\n    shadow_intent: shadowIntent,\n    shadow_confidence: shadowConfidence,\n    shadow_reason: shadowReason,\n    shadow_model: \"gpt-4o-mini\",\n    shadow_latency_ms: 0,\n    disagree: disagree,\n    disagree_reason: disagreeReason,\n    drift_score: driftScore,\n    shadow_parse_error: parseError\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2496,
+        352
+      ],
+      "id": "54163c00-ed09-43c5-beb1-1cdb59b38777",
+      "name": "Parse Shadow + Compute Drift"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4428f9ab-ba2d-425d-b6f9-f93a2e9ca834",
+              "name": "message_text_raw",
+              "value": "How much does this cost?",
+              "type": "string"
+            },
+            {
+              "id": "9274c4c3-57c1-449c-a5e3-62bea9273447",
+              "name": "channel",
+              "value": "Test",
+              "type": "string"
+            },
+            {
+              "id": "714e1f6b-7c53-4c28-bd68-0c0e5e1e02b7",
+              "name": "from_address",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "fcabeaeb-4522-41a6-84f4-bd84ec6b6838",
+              "name": "message_id",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -896,
+        96
+      ],
+      "id": "2eae9e7b-d1be-402f-a441-325724f02883",
+      "name": "Test Inputs"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6d611a08-815e-4c09-8f35-b9e693c68d28",
+              "name": "final_route",
+              "value": "={{ $json.top_route }}",
+              "type": "string"
+            },
+            {
+              "id": "2d949903-b7d1-4ad9-839b-e0f077472097",
+              "name": "final_confidence",
+              "value": "={{ $json.confidence }}",
+              "type": "number"
+            },
+            {
+              "id": "0505e93b-14d8-4842-b0aa-52a5b89388c4",
+              "name": "needs_human_review",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "b7c7a372-e42c-4c03-8c40-0ca80b643705",
+              "name": "ROUTE_SOURCE",
+              "value": "RULES",
+              "type": "string"
+            },
+            {
+              "id": "9d7e968b-acbf-42d3-811b-5d411f2d5067",
+              "name": "message_text_raw",
+              "value": "={{ $('Preserve values').first().json.message_text_raw }}",
+              "type": "string"
+            },
+            {
+              "id": "fc1186eb-6004-4310-bb58-d93a40c06035",
+              "name": "channel",
+              "value": "={{ $('Preserve values').first().json.channel }}",
+              "type": "string"
+            },
+            {
+              "id": "5da2d107-4f7a-48da-87d2-52759f7f37ba",
+              "name": "DECISION_TRACE",
+              "value": "{\n  input: {\n    text: $json.message_text_raw,\n    channel: $json.channel\n  },\n  rules: {\n    matched_rules: $json.matched_rules ?? [],\n    route_scores: $json.route_scores ?? {},\n    top_route: $json.top_route ?? null,\n    confidence: $json.confidence ?? 0\n  },\n  llm: {\n    used: $json.decision_source === \"LLM\",\n    route: $json.final_route ?? null,\n    confidence: $json.final_confidence ?? null,\n    explanation: $json.llm_explanation ?? null\n  },\n  final: {\n    route: $json.final_route,\n    confidence: $json.final_confidence,\n    source: $json.decision_source,\n    needs_human_review: $json.needs_human_review\n  }\n}",
+              "type": "string"
+            },
+            {
+              "id": "0970ff66-9194-45f7-bd25-cc1540bcd12a",
+              "name": "final_content",
+              "value": "={{ $json.top_route }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1408,
+        48
+      ],
+      "id": "1c395d21-c17f-43f9-8ed4-51309f55bca7",
+      "name": "Assemble Final Decision (Rules)"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Test Inputs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Skip routing, mark review",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Insert w3_router_runs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "Score Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert w3_router_runs": {
+      "main": [
+        [
+          {
+            "node": "Preserve values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Rules": {
+      "main": [
+        [
+          {
+            "node": "Normalize scoring output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Assemble Final Decision (Rules)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LLM Intent judge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "LLM Intent judge",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preserve values": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Initial values": {
+      "main": [
+        [
+          {
+            "node": "Set Norm text value",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Norm text value": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize scoring output": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Intent judge": {
+      "main": [
+        [
+          {
+            "node": "Parse LLM Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build decision trace": {
+      "main": [
+        [
+          {
+            "node": "Update w3_router_runs - RULES",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Shadow LLM Judge",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shadow LLM Judge": {
+      "main": [
+        [
+          {
+            "node": "Parse Shadow + Compute Drift",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse LLM Results": {
+      "main": [
+        [
+          {
+            "node": "Update w3_router_runs - LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update w3_router_runs - LLM": {
+      "main": [
+        [
+          {
+            "node": "Shadow LLM Judge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Shadow + Compute Drift": {
+      "main": [
+        [
+          {
+            "node": "Update Shadow runs in w3_router_runs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Inputs": {
+      "main": [
+        [
+          {
+            "node": "Set Initial values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble Final Decision (Rules)": {
+      "main": [
+        [
+          {
+            "node": "Build decision trace",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {}
+}

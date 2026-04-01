@@ -1,0 +1,108 @@
+{
+  "name": "API_proposals_list_W3D5_3",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  id,\n  rule_set_name,\n  base_version,\n  proposal_type,\n  proposed_rules_json,\n  rationale,\n  evidence,\n  expected_impact,\n  status,\n  created_at\nfrom public.w3_ai_rule_proposals\nwhere status = 'PENDING'\norder by created_at asc;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        416,
+        0
+      ],
+      "id": "e4c72a1e-8c8d-4da9-abb9-ef8ba046f8bd",
+      "name": "SQL query",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($items().map(i => i.json)) }}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        624,
+        0
+      ],
+      "id": "2cf52e30-fca7-4e3e-a035-93e82ec971a6",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = $json.query || {};\nconst allowed = new Set([\"PENDING\", \"APPROVED\", \"REJECTED\", \"FAILED_TESTS\"]);\nconst status = (q.status ?? \"PENDING\").toUpperCase();\nif (!allowed.has(status)) return [{ statusCode: 400, body: { error: \"INVALID_STATUS\" } }];\n\nlet limit = parseInt(q.limit ?? \"50\", 10);\nif (Number.isNaN(limit)) limit = 50;\nlimit = Math.max(1, Math.min(limit, 200));\n\nreturn [{ status, limit }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        0
+      ],
+      "id": "db088f09-984c-4c4b-a19b-320b6213f0a8",
+      "name": "Parse proposals"
+    },
+    {
+      "parameters": {
+        "path": "api/proposals",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "c4273a1a-3494-4e9d-b4f7-81e6c24f212c",
+      "name": "API proposal",
+      "webhookId": "d7d9e6a7-420b-4c37-b72c-56f97e7948e1"
+    }
+  ],
+  "connections": {
+    "SQL query": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse proposals": {
+      "main": [
+        [
+          {
+            "node": "SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API proposal": {
+      "main": [
+        [
+          {
+            "node": "Parse proposals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {}
+}

@@ -1,0 +1,422 @@
+{
+  "name": "Hybrid Intent Router-W3D1",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1696,
+        128
+      ],
+      "id": "ffa159ae-8741-431a-ae3a-e58a1e0dea54",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "95ff7491-c3d5-4468-9abd-a881a6356345",
+              "name": "run_id",
+              "value": "={{ $json.id || $now }}",
+              "type": "string"
+            },
+            {
+              "id": "d12f9ed9-6c43-41bd-83da-47f407c8e8b7",
+              "name": "message_text",
+              "value": "raw inbound text",
+              "type": "string"
+            },
+            {
+              "id": "4784d8a7-2ce2-4f27-abe8-da6c072e3539",
+              "name": "channel",
+              "value": "manual_test",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1472,
+        128
+      ],
+      "id": "0aa4b5c7-7917-497e-9273-d253ac244bf3",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = $json.message_text || \"\";\n\nreturn {\n  ...$json,\n  message_norm: text\n    .toLowerCase()\n    .replace(/\\s+/g, \" \")\n    .trim(),\n  \"run_id\": \"...\",\n  \"message_text\": \"...\",\n  \"intent\": \"...\",\n  \"route\": \"...\",\n  \"confidence\": 0.0,\n  \"needs_human_review\": false,\n  \"explanation\": \"...\",\n  \"model_used\": \"rules | llm\",\n  \"signals\": []\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1248,
+        128
+      ],
+      "id": "22ab3e5d-5b3c-4da1-8aa4-ad93d7076702",
+      "name": "Normalize code"
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = $json.message_norm;\nconst rules = items.map(i => i.json);\n\nconst scores = {};\nconst signals = [];\n\nfor (const rule of rules) {\n  let matched = false;\n\n  if (rule.match_type === \"keyword\") {\n    const keywords = rule.pattern.split(\",\").map(k => k.trim());\n    for (const kw of keywords) {\n      if (text.includes(kw)) {\n        matched = true;\n        signals.push({\n          signal_type: \"rule_hit\",\n          signal_key: rule.id,\n          signal_value: kw,\n          weight: rule.weight,\n          metadata: { intent: rule.intent }\n        });\n        break;\n      }\n    }\n  }\n\n  if (matched) {\n    scores[rule.intent] = (scores[rule.intent] || 0) + rule.weight;\n  }\n}\n\nconst sorted = Object.entries(scores).sort((a, b) => b[1] - a[1]);\nconst top = sorted[0] || [];\nconst second = sorted[1] || [];\n\nreturn {\n  ...$json,\n  intent_scores: scores,\n  top_intent: top[0] || null,\n  top_score: top[1] || 0,\n  second_score: second[1] || 0,\n  margin: (top[1] || 0) - (second[1] || 0),\n  message_norm: text\n    .toLowerCase()\n    .replace(/\\s+/g, \" \")\n    .trim(),\n  \"run_id\": \"...\",\n  \"message_text\": \"...\",\n  \"intent\": \"...\",\n  \"route\": \"...\",\n  \"confidence\": 0.0,\n  \"needs_human_review\": false,\n  \"explanation\": \"...\",\n  \"model_used\": \"rules | llm\",\n  \"signals\": []\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1024,
+        128
+      ],
+      "id": "f4d9326a-5927-4c3e-955d-222756b83c4a",
+      "name": "Score rules"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "aee5bbb0-d8fd-42de-b15e-68482dab0758",
+              "leftValue": "={{ $json.top_score }}",
+              "rightValue": 3,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            },
+            {
+              "id": "f2fb402c-fbee-4fdb-b090-5125ab4028af",
+              "leftValue": "={{ $json.margin }}",
+              "rightValue": 1,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -800,
+        128
+      ],
+      "id": "59edf800-1458-45d6-adff-c11c6dda8ba3",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are resolving intent classification when rules are inconclusive.\nChoose one intent from this list:\n[list intents + 1-line definition]\n\nMessage: {{ $json.message_text }}\n\nReturn JSON only:\n{ intent, confidence, explanation, needs_human_review }",
+        "options": {
+          "systemMessage": "You are an intent classification tie-breaker.\n\nChoose exactly ONE intent from this list:\nPRICING, SCHEDULING, HOURS_LOCATION, SERVICES_OFFERED,\nTECH_SUPPORT, BILLING, CANCELLATION_REFUND,\nCOMPLAINT, GENERAL, SPAM_OTHER\n\nReturn ONLY valid JSON in this format:\n\n{\n  \"intent\": \"...\",\n  \"confidence\": 0.0,\n  \"needs_human_review\": false,\n  \"explanation\": \"short explanation\"\n}\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -352,
+        256
+      ],
+      "id": "9f6bb27e-0ee6-4ec9-aa50-3408dba784ce",
+      "name": "AI Agent",
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -272,
+        480
+      ],
+      "id": "07ee2fc3-f256-4236-88c8-75a2fdaf4e5a",
+      "name": "OpenAI Chat Model"
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  run_id: $json.run_id,\n  message_text: $json.message_text,\n\n  intent: $json.top_intent,\n  route: null, // filled next\n  confidence: Math.min(1, $json.top_score / 5),\n\n  needs_human_review: false,\n\n  explanation: `Deterministic rule match. Top score=${$json.top_score}, margin=${$json.margin}`,\n\n  signals: $json.signals,\n\n  model_used: \"rules\"\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "619b1e89-64f1-4865-bbba-bc1b01a0bf9a",
+      "name": "Rules Decision"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Upstream preserved state\nconst state = $input.first().json;\n\n// Raw AI Agent output\nconst raw = $json.output;\n\n// Parse JSON safely\nlet llm;\ntry {\n  llm = JSON.parse(raw);\n} catch (e) {\n  llm = {\n    intent: \"SPAM_OTHER\",\n    confidence: 0,\n    needs_human_review: true,\n    explanation: \"LLM output parsing failed\"\n  };\n}\n\nreturn {\n  ...state,\n\n  intent: llm.intent,\n  confidence: llm.confidence ?? 0,\n  needs_human_review:\n    llm.needs_human_review || llm.confidence < 0.6,\n  message_text: $('Snapshot state').first().json.message_text,\n\n  explanation: llm.explanation,\n  model_used: \"llm\",\n\n  signals: [\n    ...(state.signals || []),\n    {\n      signal_type: \"model\",\n      signal_key: \"llm\",\n      signal_value: llm.intent,\n      weight: llm.confidence,\n      metadata: {}\n    }\n  ]\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        256
+      ],
+      "id": "2dda784f-b362-4235-ad03-c096b0a52db7",
+      "name": "LLM Decision"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        224,
+        128
+      ],
+      "id": "1fb1230a-8efb-4087-a323-647a69fbf612",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "jsCode": "const map = {\n  PRICING: \"TEMPLATE\",\n  HOURS_LOCATION: \"TEMPLATE\",\n  SERVICES_OFFERED: \"TEMPLATE\",\n  SCHEDULING: \"TEMPLATE\",\n\n  TECH_SUPPORT: \"RAG\",\n  GENERAL: \"RAG\",\n\n  CANCELLATION_REFUND: \"ESCALATE\",\n  COMPLAINT: \"ESCALATE\",\n\n  SPAM_OTHER: \"HUMAN_REVIEW\"\n};\n\nreturn {\n  ...$json,  // ← MOST IMPORTANT LINE\n\n  route: map[$json.intent] || \"HUMAN_REVIEW\"\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        128
+      ],
+      "id": "bffb2e5a-6e8a-486c-8e24-79aefa5748fb",
+      "name": "Route Mapping"
+    },
+    {
+      "parameters": {
+        "tableId": "w3_router_runs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "run_id",
+              "fieldValue": "={{ $('Edit Fields').item.json.run_id }}"
+            },
+            {
+              "fieldId": "message_text",
+              "fieldValue": "={{ $('Edit Fields').item.json.message_text }}"
+            },
+            {
+              "fieldId": "intent",
+              "fieldValue": "={{ $json.intent }}"
+            },
+            {
+              "fieldId": "route",
+              "fieldValue": "={{ $json.route }}"
+            },
+            {
+              "fieldId": "confidence",
+              "fieldValue": "={{ $json.confidence }}"
+            },
+            {
+              "fieldId": "needs_human_review",
+              "fieldValue": "={{ $json.needs_human_review }}"
+            },
+            {
+              "fieldId": "explanation",
+              "fieldValue": "={{ $json.explanation }}"
+            },
+            {
+              "fieldId": "model_used",
+              "fieldValue": "={{ $json.model_used }}"
+            },
+            {
+              "fieldId": "created_at",
+              "fieldValue": "={{ $now }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        672,
+        128
+      ],
+      "id": "c6b18e67-46ea-4be5-9e09-8469e92e4d0e",
+      "name": "Insert w3_router_runs"
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  ...$json\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -576,
+        256
+      ],
+      "id": "9b7975af-475b-4a82-86c1-3eea90021ce2",
+      "name": "Snapshot state"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Normalize code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize code": {
+      "main": [
+        [
+          {
+            "node": "Score rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score rules": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Rules Decision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Snapshot state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "LLM Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Decision": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Rules Decision": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Route Mapping",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Mapping": {
+      "main": [
+        [
+          {
+            "node": "Insert w3_router_runs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Snapshot state": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "pinData": {}
+}
